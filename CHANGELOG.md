@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.0.12] - 2026-12-23
+
+### Fixed
+
+- Works with keep-a-changelog 3.3.0 and later. The CLI now loads its
+  TypeScript through tsx's ESM loader (the package is `"type": "module"`)
+  instead of `require()`, which failed with
+  `ERR_PACKAGE_PATH_NOT_EXPORTED` because keep-a-changelog 3.3.0 only
+  exports an `import` condition. Consumers no longer need to pin
+  keep-a-changelog via `resolutions`.
+- `--no-publish [targets]` is honored. It was always ignored: commander
+  stores the negatable option under `publish`, but the CLI read
+  `noPublish`, so a dry-run without `GITHUB_TOKEN` failed even with
+  `--no-publish github`.
+
 ## [0.0.11] - 2026-10-25
 
 ### Added
@@ -107,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Comprehensive documentation
 - Unit test suite
 
+[0.0.12]: https://github.com/jhotadhari/release-kit/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/jhotadhari/release-kit/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/jhotadhari/release-kit/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/jhotadhari/release-kit/compare/v0.0.8...v0.0.9
