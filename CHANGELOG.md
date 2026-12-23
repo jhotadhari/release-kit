@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Works with keep-a-changelog 3.3.0 and later. The CLI now loads its
+  TypeScript through tsx's ESM loader (the package is `"type": "module"`)
+  instead of `require()`, which failed with
+  `ERR_PACKAGE_PATH_NOT_EXPORTED` because keep-a-changelog 3.3.0 only
+  exports an `import` condition. Consumers no longer need to pin
+  keep-a-changelog via `resolutions`.
+
 ## [0.0.11] - 2026-10-25
 
 ### Added

@@ -10,13 +10,13 @@ yarn lint            # ESLint across all js/ts/tsx files
 yarn format          # Prettier — formats all files in place
 ```
 
-There is no build step — the package runs directly via `tsx`. The `bin/release-kit.js` CJS bootstrap uses `tsx/cjs/api` to load TS modules at runtime.
+There is no build step — the package runs directly via `tsx`. The package is `"type": "module"`; the `bin/release-kit.js` ESM bootstrap registers `tsx/esm/api` to load TS modules at runtime. Don't go back to `tsx/cjs/api`: it compiles imports to `require()`, which breaks on dependencies that only export an `import` condition (keep-a-changelog >= 3.3). `tests/bin.test.ts` guards this for ESM and CommonJS consumers.
 
 ## Architecture
 
 `release-kit` is a **generic release pipeline CLI** consumed by other projects. It is not run from this repo directly; it is installed as a dependency and invoked via `npx release-kit <version>` from the consuming project's root.
 
-**Entry point**: `bin/release-kit.js` — a CJS bootstrap that `tsx.require()` loades the consumer's `release.config.ts` from `cwd`, then calls `release(config)` from `src/index.ts`.
+**Entry point**: `bin/release-kit.js` — an ESM bootstrap that registers tsx's ESM loader, `import()`s the consumer's `release.config.ts` from `cwd`, then calls `release(config)` from `src/index.ts`.
 
 **Core orchestrator**: `src/index.ts` → `release()` runs an 11-step linear pipeline, documented inline. Each step delegates to a domain module:
 
