@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `ERR_PACKAGE_PATH_NOT_EXPORTED` because keep-a-changelog 3.3.0 only
   exports an `import` condition. Consumers no longer need to pin
   keep-a-changelog via `resolutions`.
+- `--no-publish [targets]` is honored. It was always ignored: commander
+  stores the negatable option under `publish`, but the CLI read
+  `noPublish`, so a dry-run without `GITHUB_TOKEN` failed even with
+  `--no-publish github`.
 
 ## [0.0.11] - 2026-10-25
 
