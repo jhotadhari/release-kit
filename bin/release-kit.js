@@ -1,21 +1,28 @@
 #!/usr/bin/env node
 
-const path = require('path');
-const tsx = require('tsx/cjs/api');
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { register } from 'tsx/esm/api';
+
+// Load TypeScript through tsx's ESM loader so `import` stays `import`.
+// `tsx/cjs/api` compiles imports to `require()`, which fails for dependencies
+// whose `exports` map only has an `import` condition (e.g. keep-a-changelog
+// >= 3.3). Registered globally rather than via namespaced `tsImport()`: a
+// namespace cannot resolve release-kit's sources when they are imported from
+// a CommonJS consumer config (a project without `"type": "module"`).
+register();
 
 const cwd = process.cwd();
 
 let config;
 try {
-	config = tsx.require(
-		path.resolve(cwd, 'release.config.ts'),
-		__filename
-	).default;
-} catch (err) {
-	console.error(
-		'ERROR: Could not load release.config.ts from',
-		cwd
+	const mod = await import(
+		pathToFileURL(path.resolve(cwd, 'release.config.ts')).href
 	);
+	// A CommonJS config arrives as `{ default: module.exports }`.
+	config = mod.default?.default ?? mod.default;
+} catch (err) {
+	console.error('ERROR: Could not load release.config.ts from', cwd);
 	console.error(
 		'Make sure a release.config.ts file exists in the project root.'
 	);
@@ -23,10 +30,7 @@ try {
 	process.exit(1);
 }
 
-const { release } = tsx.require(
-	path.resolve(__dirname, '../src/index.ts'),
-	__filename
-);
+const { release } = await import('../src/index.ts');
 
 release(config).catch((err) => {
 	console.error(err?.message ?? err);

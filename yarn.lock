@@ -451,7 +451,7 @@ __metadata:
     eslint: ^9.22.0
     eslint-config-prettier: ^10.1.8
     eslint-plugin-prettier: ^5.5.6
-    keep-a-changelog: ^3.0.5
+    keep-a-changelog: ^3.3.0
     picocolors: ^1.1.1
     prettier: ^3.8.4
     prettier-plugin-embed: ^0.5.1
@@ -1349,10 +1349,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ini@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "ini@npm:6.0.0"
-  checksum: 82640ea788fac082fdf0a4d901654b0d4a32a62524cb9116206d2d66370fb12468af8bcdec0cafc2ceec71eb095919bf07410ce023e205383d3ae4d6c25b3626
+"ini@npm:^7.0.0":
+  version: 7.0.0
+  resolution: "ini@npm:7.0.0"
+  checksum: 8205d4be6024c92e9c1736f1fbb5bc9b7a57901dffec10262261dc3d0491cbf5948a011cbdeab5969e4ca505bb0a7352708e3c206d92e71cdf14aa5235bb9737
   languageName: node
   linkType: hard
 
@@ -1434,15 +1434,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"keep-a-changelog@npm:^3.0.5":
-  version: 3.0.5
-  resolution: "keep-a-changelog@npm:3.0.5"
+"keep-a-changelog@npm:^3.3.0":
+  version: 3.3.0
+  resolution: "keep-a-changelog@npm:3.3.0"
   dependencies:
-    ini: ^6.0.0
-    semver: ^7.7.4
+    ini: ^7.0.0
+    semver: ^7.8.6
   bin:
-    changelog: bin.js
-  checksum: c97e43b49763d1131d8a835f9a04fbb9af93c3cf9c1564466dba4708b5230bc3025c1f6be4b25b7fad6bfd2505d33ee021977c8a287f3e021080c01c2221d4b2
+    changelog: ./build/bin.js
+  checksum: 43b90071df071749f733cbc265a105f28d45a2d5971c5635370ae742d66517685f7b7762965c95e11dafaf111570f0dd02e7517cfb3d044188c0f73999d80cc5
   languageName: node
   linkType: hard
 
@@ -1729,12 +1729,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"semver@npm:^7.3.5, semver@npm:^7.7.4, semver@npm:^7.8.5":
+"semver@npm:^7.3.5, semver@npm:^7.8.5":
   version: 7.8.5
   resolution: "semver@npm:7.8.5"
   bin:
     semver: bin/semver.js
   checksum: 0c580f17e88e2b45806dc5cf3d824f719c946999d3554bf30307c2b68b3300ab3c8bfcd84d8f489b93b4cbb5362f5fc8de4d2858954f18d834253c4450fc9f6b
+  languageName: node
+  linkType: hard
+
+"semver@npm:^7.8.6":
+  version: 7.8.6
+  resolution: "semver@npm:7.8.6"
+  bin:
+    semver: bin/semver.js
+  checksum: de2584488f915435406d8e4bafda2c2b80ad42493f5ca355f30867264e3a81dc501bd59a173f304f8f40d6fb9be48b95c2de483b945a4ef3544806e28955f03b
   languageName: node
   linkType: hard
 
