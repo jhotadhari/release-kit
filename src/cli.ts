@@ -12,12 +12,17 @@ export interface ParsedArgs {
 
 const VALID_PUBLISH_TARGETS = ['github', 'npm'];
 
-function parseNoPublish(raw: string | true | undefined): string[] {
+/**
+ * Commander stores a negatable `--no-publish [targets]` option under
+ * `opts.publish`: `true` when the flag is absent, `false` for a bare
+ * `--no-publish`, and the targets string when a value is given.
+ */
+function parseNoPublish(raw: string | boolean | undefined): string[] {
 	// --no-publish not passed at all
-	if (raw === undefined) return [];
+	if (raw === undefined || raw === true) return [];
 
 	// --no-publish (no value) → skip everything
-	if (raw === true) return [...VALID_PUBLISH_TARGETS];
+	if (raw === false) return [...VALID_PUBLISH_TARGETS];
 
 	// --no-publish github,npm → comma-separated
 	const targets = raw
@@ -39,7 +44,7 @@ function parseNoPublish(raw: string | true | undefined): string[] {
 	return targets;
 }
 
-export function parseArgs(): ParsedArgs {
+export function parseArgs(argv: string[] = process.argv): ParsedArgs {
 	const program = new Command();
 	program
 		.name('release-kit')
@@ -53,7 +58,7 @@ export function parseArgs(): ParsedArgs {
 			'Skip publish steps: "github", "npm", or comma-separated (empty = skip all)'
 		)
 		.allowExcessArguments(false)
-		.parse();
+		.parse(argv);
 
 	const version = program.args[0]!;
 	if (!semver.valid(version)) {
@@ -67,12 +72,17 @@ export function parseArgs(): ParsedArgs {
 		process.exit(1);
 	}
 
-	const opts = program.opts<{ dryRun?: boolean; test?: boolean; lint?: boolean; noPublish?: string | true }>();
+	const opts = program.opts<{
+		dryRun?: boolean;
+		test?: boolean;
+		lint?: boolean;
+		publish?: string | boolean;
+	}>();
 	return {
 		version,
 		dryRun: opts.dryRun === true,
 		test: opts.test !== false,
 		lint: opts.lint !== false,
-		noPublish: parseNoPublish(opts.noPublish),
+		noPublish: parseNoPublish(opts.publish),
 	};
 }
