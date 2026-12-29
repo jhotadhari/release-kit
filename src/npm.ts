@@ -23,9 +23,13 @@ export function publishedOnNpm(
 	root: string
 ): { gitHead?: string } | null {
 	try {
-		const { name } = JSON.parse(
+		const { name, publishConfig = {} } = JSON.parse(
 			readFileSync(path.join(root, 'package.json'), 'utf-8')
-		) as { name: string };
+		) as { name: string; publishConfig?: Record<string, unknown> };
+		// `npm publish` uses these, `npm view` would not.
+		const registries = Object.entries(publishConfig)
+			.filter(([key]) => key === 'registry' || key.endsWith(':registry'))
+			.map(([key, value]) => `--${key}=${String(value)}`);
 		const result = spawnSync(
 			'npm',
 			[
@@ -34,6 +38,7 @@ export function publishedOnNpm(
 				'version',
 				'gitHead',
 				'--json',
+				...registries,
 			],
 			{ cwd: root, encoding: 'utf-8' }
 		);

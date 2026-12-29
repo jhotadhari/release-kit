@@ -199,7 +199,7 @@ class Project {
 			path.join(this.bin, 'npm'),
 			`case "$1" in
 	whoami) echo test ;;
-	view) cat '${this.dir}/published/view' 2>/dev/null || exit 1 ;;
+	view) echo "$*" >> '${this.dir}/published/asked'; cat '${this.dir}/published/view' 2>/dev/null || exit 1 ;;
 	publish)
 		[ -e '${this.dir}/npm-down' ] && exit 1
 		'${realGit}' rev-parse HEAD > '${this.dir}/published/commit'
@@ -414,6 +414,40 @@ describe('a release', () => {
 		assert.equal(project.onRemote('v0.1.1'), null);
 	});
 
+	it('notices a local tag made after the checks', () => {
+		const project = new Project({ preflight: 'git tag v0.1.1 v0.1.0' });
+		const result = project.release();
+		assert.equal(result.status, 1);
+		assert.match(result.output, /git tag -d v0\.1\.1/);
+		assert.equal(project.onRemote('v0.1.1'), null);
+	});
+
+	for (const change of ['echo x > coverage.txt', 'echo x >> code.txt']) {
+		it(`stops when the checks leave files behind (${change})`, () => {
+			const project = new Project({ preflight: change });
+			const result = project.release();
+			assert.equal(result.status, 1);
+			assert.match(result.output, /The checks[^]*left changes[^]*(coverage|code)\.txt/);
+			assert.equal(project.onRemote('v0.1.1'), null);
+			assert.match(project.read('package.json'), /0\.1\.0/);
+		});
+	}
+
+	it('stops before the first change when it conflicts with main', () => {
+		const project = new Project();
+		project.write('code.txt', 'mine\n');
+		project.commit(project.mine, 'mine');
+		project.sh(project.colleaguePushes('main', 'echo theirs > code.txt'));
+		project.assertStops(/conflicts with main in:\n {2}code\.txt/, '--dry-run');
+	});
+
+	it('stops at a changelog with a version twice', () => {
+		const project = new Project();
+		project.write('CHANGELOG.md', `${CHANGELOG}\n## [0.1.0] - 2026-01-01\n`);
+		project.commit(project.mine, 'twice');
+		project.assertStops(/more than one section \[0\.1\.0\]/, '--dry-run');
+	});
+
 	it('lists commits that are only on main', () => {
 		const project = new Project();
 		project.sh(project.colleaguePushes('main', 'echo x > hotfix.txt'));
@@ -467,10 +501,20 @@ describe('a release', () => {
 		project.assertStops(/Add \.release-kit-state\.json to \.gitignore/, '--dry-run');
 	});
 
-	it('checks the address of the repository before the first change', () => {
-		const project = new Project({ github: true, repo: 'nonsense' });
-		project.assertStops(/Could not parse GitHub owner\/repo/, '--dry-run');
-	});
+	for (const repo of [
+		'nonsense',
+		'git@github.com:owner/repo.git',
+		'https://gitlab.com/owner/repo',
+		'http://',
+	]) {
+		it(`does not accept ${repo} as the address of the repository`, () => {
+			const project = new Project({ github: true, repo });
+			project.assertStops(
+				/Could not parse GitHub owner\/repo/,
+				'--dry-run'
+			);
+		});
+	}
 
 	it('stops when the tag exists already', () => {
 		const project = new Project();
@@ -534,6 +578,96 @@ describe('a run that did not finish', () => {
 		assert.equal(project.hasState, true);
 	});
 
+	it('says how to get rid of the changes of a run killed before the commit', () => {
+		const project = new Project();
+		project.stubGit(
+			'case " $* " in *" commit "*) kill -9 $PPID; exit 1 ;; esac'
+		);
+		assert.notEqual(project.release().status, 0);
+		project.unstubGit();
+		assert.match(
+			project.release().output,
+			/Uncommitted changes\.[^]*git reset --hard/
+		);
+		project.git(project.mine, 'reset', '-q', '--hard');
+		project.assertSucceeds();
+		project.assertReleased();
+	});
+
+	it('restores the files when a hook refuses the commit without a word', () => {
+		const project = new Project();
+		const hook = path.join(project.mine, '.git/hooks/pre-commit');
+		project.executable(hook, 'exit 1');
+		project.assertStops(/Could not commit "chore: release v0\.1\.1"/);
+		assert.equal(project.hasState, false);
+		rmSync(hook);
+		project.assertSucceeds();
+		project.assertReleased();
+	});
+
+	it('restores a bump file that Git ignores, too', () => {
+		const project = new Project();
+		project.write('ignored.json', '{\n  "version": "0.1.0"\n}\n');
+		project.write(
+			'.gitignore',
+			`${project.read('.gitignore')}ignored.json\n`
+		);
+		project.write(
+			'release.config.ts',
+			project
+				.read('release.config.ts')
+				.replace(
+					'publish:',
+					"bumpFiles: [{ path: 'package.json', type: 'json' }, { path: 'ignored.json', type: 'json' }],\n\tpublish:"
+				)
+		);
+		project.commit(project.mine, 'ignored bump file');
+		const hook = path.join(project.mine, '.git/hooks/pre-commit');
+		project.executable(hook, "echo 'lint failed' >&2; exit 1");
+		project.assertStops(/lint failed/);
+		assert.match(project.read('ignored.json'), /0\.1\.0/);
+	});
+
+	it('recognises its commit when a hook changed the message', () => {
+		const project = new Project();
+		project.executable(
+			path.join(project.mine, '.git/hooks/commit-msg'),
+			'printf "ABC-1 %s\\n" "$(cat "$1")" > "$1"'
+		);
+		project.stubGit(
+			'case " $* " in *" commit "*) "$git" "$@"; kill -9 $PPID; exit 1 ;; esac'
+		);
+		assert.notEqual(project.release().status, 0);
+		project.unstubGit();
+		project.assertSucceeds();
+		project.assertReleased();
+	});
+
+	it('is not guessed when the tag is public and the progress is gone', () => {
+		const project = new Project();
+		project.assertSucceeds();
+		project.git(project.mine, 'checkout', '-q', 'release/0.1.1');
+		const remote = project.remoteRefs();
+		const result = project.release();
+		assert.equal(result.status, 1);
+		assert.match(result.output, /already exists on origin\. There is no .*finish it by hand/);
+		assert.equal(project.remoteRefs(), remote);
+	});
+
+	it('never tags a commit without the section in the changelog', () => {
+		const project = new Project();
+		const hook = path.join(project.remote, 'hooks/pre-receive');
+		project.executable(hook, 'exit 1');
+		project.assertStops(/Nothing was pushed/);
+		rmSync(hook);
+		project.write(
+			'CHANGELOG.md',
+			project.read('CHANGELOG.md').replace('## [0.1.1]', '## [0.1.2]')
+		);
+		project.commit(project.mine, 'broken');
+		project.assertStops(/Cannot find release 0\.1\.1/);
+	});
+
 	it('does not take the tag of someone else for its own', () => {
 		const project = new Project();
 		const hook = path.join(project.remote, 'hooks/pre-receive');
@@ -554,7 +688,7 @@ describe('a run that did not finish', () => {
 		project.assertStops(/Nothing was pushed/);
 		rmSync(hook);
 		project.write('code.txt', 'unfinished\n');
-		assert.match(project.release().output, /ERROR Uncommitted changes/);
+		assert.match(project.release().output, /ERROR Unable to publish\. Uncommitted changes/);
 		assert.equal(project.read('code.txt'), 'unfinished\n');
 		project.git(project.mine, 'checkout', 'code.txt');
 
@@ -562,7 +696,7 @@ describe('a run that did not finish', () => {
 		assert.match(project.release().output, /npm publish failed/);
 		rmSync(path.join(project.dir, 'npm-down'));
 		project.write('code.txt', 'unfinished\n');
-		assert.match(project.release().output, /ERROR Uncommitted changes/);
+		assert.match(project.release().output, /ERROR Unable to publish\. Uncommitted changes/);
 		assert.equal(existsSync(path.join(project.dir, 'published/commit')), false);
 	});
 
@@ -605,6 +739,22 @@ describe('work merged into development in the meantime', () => {
 		assert.match(project.assertSucceeds('--dry-run'), listed);
 		assert.match(project.assertSucceeds(), listed);
 		assertLateIsNext(project);
+	});
+
+	it('does not conflict in the changelog, where both sides add entries', () => {
+		const project = new Project();
+		project.write(
+			'CHANGELOG.md',
+			CHANGELOG.replace('- Second.\n', '- Second.\n- Mine.\n')
+		);
+		project.commit(project.mine, 'mine');
+		project.sh(project.colleaguePushes('development', LATE));
+		project.assertSucceeds();
+		assert.match(project.section('development', 'Unreleased'), /\n\n- Late\.$/);
+		assert.match(
+			project.section('development', '0.1.1'),
+			/- First\.\n- Second\.\n- Mine\.$/
+		);
 	});
 
 	it('is taken in with another attempt when it comes during the push', () => {
@@ -797,6 +947,59 @@ describe('the npm package', () => {
 		project.prePush(`cd '${project.mine}' && ${BUILD}`);
 		project.assertSucceeds();
 		assertPackage(project);
+	});
+
+	for (const [what, command] of [
+		['files', 'echo x >> code.txt'],
+		['commit', 'git commit -q --allow-empty -m build'],
+	] as const) {
+		it(`is not published when the last build changes the ${what}`, () => {
+			const project = new Project({
+				npm: `if [ -e ../built ]; then ${command}; fi; touch ../built`,
+			});
+			project.stubNpm();
+			const result = project.release();
+			assert.equal(result.status, 1);
+			assert.match(result.output, /Nothing was published to npm/);
+			assert.equal(
+				existsSync(path.join(project.dir, 'published/commit')),
+				false
+			);
+		});
+	}
+
+	it('from another commit is not taken for this release', () => {
+		const project = new Project({ npm: BUILD });
+		project.stubNpm();
+		writeFileSync(path.join(project.dir, 'npm-down'), '');
+		assert.match(project.release().output, /npm publish failed/);
+		writeFileSync(
+			path.join(project.dir, 'published/view'),
+			'{ "version": "0.1.1", "gitHead": "123" }'
+		);
+		const result = project.release();
+		assert.equal(result.status, 1);
+		assert.match(result.output, /published from another commit \(123\)/);
+	});
+
+	it('is looked up in the registry it is published to', () => {
+		const project = new Project({ npm: BUILD });
+		project.stubNpm();
+		project.write(
+			'package.json',
+			project
+				.read('package.json')
+				.replace(
+					'"type"',
+					'"publishConfig": { "access": "public", "registry": "https://npm.example.invalid/" },\n\t"type"'
+				)
+		);
+		project.commit(project.mine, 'registry');
+		project.assertSucceeds('--dry-run');
+		assert.match(
+			readFileSync(path.join(project.dir, 'published/asked'), 'utf-8'),
+			/^view consumer@0\.1\.1 .*--registry=https:\/\/npm\.example\.invalid\/$/m
+		);
 	});
 
 	it('counts as published when only the answer of npm was lost', () => {

@@ -22,7 +22,7 @@ There is no build step — the package runs directly via `tsx`. The package is `
 
 | Module | Responsibility |
 |---|---|
-| `src/cli.ts` | Parses `<version>` (semver) + `--dry-run`, `--no-test`, `--no-lint` via commander |
+| `src/cli.ts` | Parses `<version>` (semver) + `--dry-run`, `--no-test`, `--no-lint`, `--no-changelog-check`, `--no-publish` via commander |
 | `src/config.ts` | Merges consumer config with defaults (branch names, bump file paths, preflight commands, publish targets) and resolves relative paths to absolute |
 | `src/checks.ts` | Pre-flight validations: version > current, clean git tree, `[Unreleased]` in changelog, branch name matches `releasePrefix`, runs typecheck/lint/test |
 | `src/version.ts` | Bumps versions in JSON files (key-based) and Gradle files (`versionName` + computed `versionCode`). Also derives npm dist-tags from semver prerelease labels |

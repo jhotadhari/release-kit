@@ -43,6 +43,10 @@ export interface LocalMerge {
 export const releaseCommitMessage = (version: string): string =>
 	`chore: release v${version}`;
 
+/** Also with something around it that a commit-msg hook added. */
+export const isReleaseCommit = (subject: string, version: string): boolean =>
+	` ${subject.trim()} `.includes(` ${releaseCommitMessage(version)} `);
+
 const PUSH_ATTEMPTS = 3;
 const EMPTY_CHANGELOG = '# Changelog\n';
 
@@ -149,11 +153,28 @@ async function checkNoConflicts(m: LocalMerge): Promise<void> {
 /** Everything that can be checked before the first change, also in a dry run. */
 export async function checkLocalMerge(
 	m: LocalMerge,
-	options: { started: boolean; changelogCheck: boolean }
+	options: {
+		/** The release commit exists. */
+		started: boolean;
+		/** An earlier run may have pushed already. */
+		maybePushed: boolean;
+		changelogCheck: boolean;
+	}
 ): Promise<void> {
 	await m.git.fetch(['origin']);
+	// For the check of released sections. Fails when a local tag differs, which is not a problem here.
+	await m.git.fetch(['origin', '--tags']).catch(() => undefined);
 	await checkNothingUnpushed(m);
 	await checkLocalTag(m);
+	if (!options.maybePushed && (await remoteRefs(m)).tag) {
+		throw new ReleaseStop(
+			`Tag v${m.version} already exists on origin.` +
+				(options.started
+					? ` There is no ${STATE_FILE}, so release-kit can't know what is missing. ` +
+						`Check ${m.main}, ${m.development}, the GitHub release and npm, and finish it by hand.`
+					: '')
+		);
+	}
 
 	const development = `refs/remotes/origin/${m.development}`;
 	const notIncluded = await commitsBetween(m.git, 'HEAD', development);
@@ -180,9 +201,6 @@ export async function checkLocalMerge(
 	}
 	if (options.started) return;
 
-	if ((await remoteRefs(m)).tag) {
-		throw new ReleaseStop(`Tag v${m.version} already exists on origin.`);
-	}
 	await checkNoConflicts(m);
 
 	const file = changelogFile(m);
@@ -268,10 +286,9 @@ async function startOver(m: LocalMerge, source: string): Promise<string> {
 			m.releaseBranch,
 		])
 	).trim();
-	const undo =
-		last === message
-			? 'drop the release commit (git reset --hard HEAD~1)'
-			: `undo the commit "${message}", which is not the last one any more`;
+	const undo = isReleaseCommit(last, m.version)
+		? 'drop the release commit (git reset --hard HEAD~1)'
+		: `undo the commit "${message}", which is not the last one any more`;
 	return (
 		`To include ${source} in this release, on ${m.releaseBranch}: ${undo}, ` +
 		`delete ${STATE_FILE}, git merge ${source}, and run release-kit again.`
@@ -292,7 +309,6 @@ async function mergeReleaseBranch(
 			'merge',
 			'--no-ff',
 			'--no-commit',
-			'--no-overwrite-ignore',
 			m.releaseBranch,
 		]);
 	} catch (err) {
@@ -437,13 +453,9 @@ const unreachable = (m: LocalMerge, err: unknown): ReleaseStop =>
 /**
  * Merges, runs `beforePush` and pushes. Returns the released commit. If an
  * earlier run already got the push through, only the local branches follow.
+ * The tree must be clean.
  */
 export async function mergeAndPush(m: LocalMerge): Promise<string> {
-	if (!(await m.git.status()).isClean()) {
-		throw new ReleaseStop(
-			'Uncommitted changes. Commit or remove them, then run release-kit again.'
-		);
-	}
 	let remote: RemoteRefs;
 	let isOurs = false;
 	try {

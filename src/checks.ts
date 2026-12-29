@@ -83,13 +83,16 @@ export function validateNoSkippedVersions(
 	}
 }
 
-export async function checkCleanWorkingTree(git: SimpleGit): Promise<void> {
+export async function checkCleanWorkingTree(
+	git: SimpleGit,
+	problem = 'Uncommitted changes. Commit or stash them. If they come from an interrupted release, git reset --hard removes them.'
+): Promise<void> {
 	const status = await git.status();
 	if (!status.isClean()) {
 		const dirtyFiles = status.files
 			.map((f) => `  ${f.index} ${f.path}`)
 			.join('\n');
-		fatalError('Unable to publish. Uncommitted changes.\n' + dirtyFiles);
+		fatalError(`Unable to publish. ${problem}\n${dirtyFiles}`);
 	}
 }
 

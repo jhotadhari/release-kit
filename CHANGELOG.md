@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   release could be tagged without the version bump.
 - After an error in the version bump, the changelog or the release commit, the
   files are restored, so the command can be run again.
+- Files that typecheck, lint or tests leave behind stop the release. They were
+  committed with it.
+- A release commit that a Git hook refuses without a message is an error.
 - `--no-publish` also counts when it is given on resume.
 - A version that npm accepted although the connection failed no longer blocks the
   rest of the release.

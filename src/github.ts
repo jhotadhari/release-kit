@@ -42,7 +42,7 @@ function formatOctokitError(err: unknown): string {
 export function parseRepoUrl(repoUrl: string): RepoInfo {
 	// https://github.com/owner/repo
 	const httpsMatch = repoUrl.match(
-		/https?:\/\/github\.com\/([^/]+)\/(.+?)(?:\.git)?\/?\s*$/
+		/^https?:\/\/github\.com\/([^/]+)\/(.+?)(?:\.git)?\/?\s*$/
 	);
 	if (httpsMatch) {
 		return {
@@ -52,7 +52,7 @@ export function parseRepoUrl(repoUrl: string): RepoInfo {
 	}
 
 	// Fallback: treat as owner/repo
-	const slashMatch = repoUrl.match(/^([^/]+)\/(.+)$/);
+	const slashMatch = repoUrl.match(/^([\w.-]+)\/([\w.-]+)$/);
 	if (slashMatch) {
 		return { owner: slashMatch[1]!, repo: slashMatch[2]! };
 	}

@@ -3,6 +3,7 @@ import path from 'path';
 import pc from 'picocolors';
 import simpleGit from 'simple-git';
 import type { SimpleGit } from 'simple-git';
+import { ReleaseStop } from './errors';
 
 export function createGit(root: string): SimpleGit {
 	return simpleGit(root);
@@ -12,13 +13,20 @@ export async function getCurrentBranch(git: SimpleGit): Promise<string> {
 	return (await git.status()).current ?? '';
 }
 
+/** Commits everything. The tree must be clean before the caller changes it. */
 export async function gitStageAllAndCommit(
 	git: SimpleGit,
 	message: string
 ): Promise<void> {
-	// The tree was clean before, so everything belongs to the release, also above the current folder.
+	const before = await commitOf(git, 'HEAD');
 	await git.add('-A');
 	await git.commit(message);
+	// A hook that fails without a message is not an error for simple-git.
+	if ((await commitOf(git, 'HEAD')) === before) {
+		throw new ReleaseStop(
+			`Could not commit "${message}". Does a Git hook refuse it?`
+		);
+	}
 	console.log(pc.green(`Committed: ${message}`));
 }
 
@@ -110,10 +118,11 @@ export async function conflictsBetween(
 			'--write-tree',
 			'--name-only',
 			'--no-messages',
+			'-z',
 			ours,
 			theirs,
 		]);
-		return output.split('\n').slice(1).filter(Boolean);
+		return output.split('\0').slice(1).filter(Boolean);
 	} catch {
 		return [];
 	}

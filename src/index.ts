@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import pc from 'picocolors';
 import type { ParsedArgs } from './cli';
@@ -33,6 +34,7 @@ import {
 } from './git';
 import {
 	checkLocalMerge,
+	isReleaseCommit,
 	mergeAndPush,
 	releaseCommitMessage,
 	type LocalMerge,
@@ -104,8 +106,9 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 
 	// Check for resume state before pre-flight (some checks depend on it)
 	const currentBranch = await getCurrentBranch(git);
+	const progress = loadState(cwd);
 	const state =
-		loadState(cwd) ?? (await committedBefore(git, version, currentBranch));
+		progress ?? (await committedBefore(git, version, currentBranch));
 	const releaseBranch = state?.releaseBranch ?? currentBranch;
 	const completedStep = state?.completedStep ?? null;
 
@@ -123,7 +126,7 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 		// After the push the branch no longer matters: the rest runs on the released commit.
 		fatalError(
 			`The release of ${version} was started on ${releaseBranch}. Check that branch out and run release-kit again. ` +
-				'If Git refuses because a merge was interrupted: git merge --abort, or git reset --merge.'
+				'If Git refuses because a merge was interrupted: git merge --abort, or git reset --hard, which drops uncommitted changes.'
 		);
 	}
 	if (state) {
@@ -150,6 +153,8 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 	};
 
 	// 2. Pre-flight validations (some skipped on resume)
+	// First, because changes of an interrupted run would confuse the other checks
+	await checkCleanWorkingTree(git);
 	if (!done('bump')) {
 		const currentVersion = await validateVersionIsHigher(
 			version,
@@ -159,12 +164,6 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 		validateNoSkippedVersions(currentVersion, version);
 	} else {
 		console.log(pc.yellow('Skipping version check (already bumped)'));
-	}
-	// Clean-tree check: skip if already committed (dirty files from bump/changelog are expected)
-	if (!done('commit')) {
-		await checkCleanWorkingTree(git);
-	} else {
-		console.log(pc.yellow('Skipping clean tree check (already committed)'));
 	}
 	if (config.changelog && !done('changelog')) {
 		checkChangelogHasUnreleased(changelogPath);
@@ -200,12 +199,9 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 		}
 		await checkLocalMerge(merge, {
 			started: done('commit'),
+			maybePushed: progress !== null,
 			changelogCheck: args.changelogCheck,
 		});
-	} else if (!(await git.status()).isClean()) {
-		fatalError(
-			'Uncommitted changes. Commit or stash them: the rest of the release runs on the released commit.'
-		);
 	}
 	if (shouldPublish('github')) parseRepoUrl(config.repo);
 	if (shouldPublish('github') && !done('github_release')) {
@@ -225,6 +221,10 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 			test: preflightTest,
 			lint: preflightLint,
 		});
+		await checkCleanWorkingTree(
+			git,
+			'The checks (typecheck, lint, tests) left changes. Commit them, or let Git ignore them:'
+		);
 	}
 
 	// 3. Dry-run: stop here, before any mutations
@@ -276,7 +276,6 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 				);
 			}
 		}
-		releaseBodyOf(version, readChangelog(merge.changelogPath));
 	}
 
 	function buildForNpm(): void {
@@ -286,6 +285,11 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 		if (buildCommand && shouldPublish('npm')) runBuild(buildCommand, cwd);
 	}
 
+	const filesBefore = new Map(
+		[...pkgs.map((bumpFile) => bumpFile.path), changelogPath].map(
+			(file) => [file, readFileSync(file)] as const
+		)
+	);
 	try {
 		// 4. Bump version in all configured files
 		await step('bump', () => {
@@ -304,13 +308,19 @@ const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 		);
 	} catch (err) {
 		// The tree was clean before, so the next run can start from the beginning.
-		await git.raw([
-			'checkout',
-			'HEAD',
-			'--',
-			...pkgs.map((bumpFile) => bumpFile.path),
-			changelogPath,
-		]);
+		if (!done('commit')) {
+			try {
+				for (const [file, content] of filesBefore)
+					writeFileSync(file, content);
+				await git.raw(['reset', '--quiet']);
+			} catch (restoreError) {
+				console.warn(
+					pc.yellow(
+						`Could not restore the changed files, git status shows them: ${String(restoreError)}`
+					)
+				);
+			}
+		}
 		throw err;
 	}
 
@@ -418,7 +428,7 @@ async function committedBefore(
 			'--format=%s',
 		])
 		.catch(() => '');
-	return last.trim() === releaseCommitMessage(version)
+	return isReleaseCommit(last, version)
 		? { version, completedStep: 'commit', releaseBranch }
 		: null;
 }

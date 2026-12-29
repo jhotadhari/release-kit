@@ -127,10 +127,11 @@ npx release-kit 1.2.0 --no-publish npm      # skip npm publish only
 
 ## Resuming after a failure
 
-Fix the problem and run the same command again. release-kit saves its progress to `.release-kit-state.json` after
-each step and continues where it left off.
+Fix the problem and run the same command again. release-kit saves its progress to `.release-kit-state.json` from
+the release commit on and continues where it left off.
 
-- **Before the release commit:** the changed files are restored, the next run starts from the beginning.
+- **Before the release commit:** after an error the changed files are restored, and the next run starts from the
+  beginning. After Ctrl-C they are not: `git reset --hard` removes the changes.
 - **Before the push:** run it on the release branch.
 - **After the push** (GitHub Release or npm failed): run it from any branch, without uncommitted changes. It builds
   and publishes from the released commit, whatever happened on `development` since. A version that already arrived on
@@ -144,5 +145,8 @@ stops when it finds one of another version of your project, or one written befor
 ## Requirements
 
 - The remote is called `origin`.
+- `repo` in `release.config.ts` is `https://github.com/<owner>/<repo>`.
+- Typecheck, lint and tests leave no changes that Git doesn't ignore.
+- Git 2.38 or newer, for the dry run to find file conflicts. With an older one the release still stops before the push.
 - Changelog headings are `[Unreleased]` or a SemVer version, each only once.
 - Files that Git ignores can still be part of the npm package. The build command should clean its output folder first.
