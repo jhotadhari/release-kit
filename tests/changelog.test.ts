@@ -229,10 +229,37 @@ describe('mergeChangelogs', () => {
 		assert.throws(() => lateChanges(base, changed), /- First\./);
 	});
 
+	it('keeps a late entry whose text the release has already', () => {
+		const text = merge(base.replace('- First.\n', '- First.\n- First.\n'));
+		assert.match(text, /\[Unreleased\]\n### Added\n- First\.\n\n## \[0\.2\.0\]/);
+		const other = merge(
+			base.replace('- First.\n', '- First.\n\n### Fixed\n\n- First.\n')
+		);
+		assert.match(other, /\[Unreleased\]\n### Fixed\n- First\.\n\n## \[0\.2\.0\]/);
+	});
+
+	it('keeps what was written on the release branch after the release commit', () => {
+		const text = merge(base, {
+			release: release.replace(
+				'## [0.2.0]',
+				'## [Unreleased]\n\n### Fixed\n\n- Afterwards.\n\n## [0.2.0]'
+			),
+		});
+		assert.match(text, /\[Unreleased\]\n### Fixed\n- Afterwards\.\n\n## \[0\.2\.0\]/);
+	});
+
+	it('stops at two sections of one version, and at headings without a version', () => {
+		assert.throws(() => merge(`${base}\n${OLD}`), /more than one section \[0\.1\.0\]/);
+		assert.throws(
+			() => merge(`${base}\n## [0.1] - 2025-01-01\n\n- Old.\n`),
+			/not a SemVer version/
+		);
+	});
+
 	it('stops at a second [Unreleased]', () => {
 		assert.throws(
 			() => merge(base.replace('## [Unreleased]', '## [Unreleased]\n\n## [Unreleased]')),
-			/more than one \[Unreleased\]/
+			/more than one section \[Unreleased\]/
 		);
 	});
 });

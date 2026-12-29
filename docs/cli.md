@@ -63,6 +63,6 @@ If the pipeline fails mid-way (e.g., network error during npm publish), re-run t
 same command — release-kit detects `.release-kit-state.json` and resumes from the
 last completed step.
 
-The state file is automatically cleaned up after a successful release. A state file of
-another version is ignored and the pipeline starts fresh. Details:
+The state file is automatically cleaned up after a successful release. If it belongs
+to another version, release-kit stops. Details:
 [workflow.md](./workflow.md#resuming-after-a-failure).

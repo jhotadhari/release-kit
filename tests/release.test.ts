@@ -55,6 +55,9 @@ About.
 interface Options {
 	npm?: string;
 	github?: boolean;
+	repo?: string;
+	/** Command that runs between the checks and the first change. */
+	preflight?: string;
 }
 
 class Project {
@@ -98,9 +101,9 @@ class Project {
 		this.write(
 			'release.config.ts',
 			`export default {
-	repo: 'https://github.com/owner/repo',
+	repo: '${options.repo ?? 'https://github.com/owner/repo'}',
 	publish: { github: ${options.github ?? false}, npm: ${options.npm ? `{ buildCommand: ${JSON.stringify(options.npm)} }` : false} },
-	preflight: { typecheck: false, lint: false, test: false },
+	preflight: { typecheck: ${options.preflight ? JSON.stringify(options.preflight) : false}, lint: false, test: false },
 };
 `
 		);
@@ -196,10 +199,14 @@ class Project {
 			path.join(this.bin, 'npm'),
 			`case "$1" in
 	whoami) echo test ;;
+	view) cat '${this.dir}/published/view' 2>/dev/null || exit 1 ;;
 	publish)
 		[ -e '${this.dir}/npm-down' ] && exit 1
 		'${realGit}' rev-parse HEAD > '${this.dir}/published/commit'
-		'${realNpm}' pack --silent --pack-destination '${this.dir}/published' ;;
+		'${realNpm}' pack --silent --pack-destination '${this.dir}/published'
+		echo "{\\"version\\":\\"0.1.1\\",\\"gitHead\\":\\"$('${realGit}' rev-parse HEAD)\\"}" > '${this.dir}/published/view'
+		[ -e '${this.dir}/npm-answer-lost' ] && exit 1
+		exit 0 ;;
 esac`
 		);
 	}
@@ -370,6 +377,101 @@ describe('a release', () => {
 		});
 	}
 
+	it('stops at a local tag that is not on GitHub', () => {
+		const project = new Project();
+		project.git(project.mine, 'tag', 'v0.1.1', 'v0.1.0');
+		project.assertStops(/git tag -d v0\.1\.1/, '--dry-run');
+		project.assertStops(/git tag -d v0\.1\.1/);
+		project.git(project.mine, 'tag', '-d', 'v0.1.1');
+		project.assertSucceeds();
+		project.assertReleased();
+	});
+
+	it('works with signed tags, annotated local tags and other Git settings', () => {
+		const project = new Project();
+		project.git(project.mine, 'tag', '-a', '-m', 'private', 'private');
+		for (const [key, value] of [
+			['tag.gpgsign', 'true'],
+			['push.followTags', 'true'],
+			['merge.ff', 'only'],
+			['fetch.prune', 'true'],
+		] as const) {
+			project.git(project.mine, 'config', key, value);
+		}
+		project.assertSucceeds();
+		project.assertReleased();
+		assert.equal(project.onRemote('refs/tags/private'), null);
+	});
+
+	it('notices commits made on development after the checks', () => {
+		const project = new Project({
+			preflight:
+				'git update-ref refs/heads/development $(git commit-tree -p development -m quick development^{tree})',
+		});
+		const result = project.release();
+		assert.equal(result.status, 1);
+		assert.match(result.output, /not on origin[^]*quick/);
+		assert.equal(project.onRemote('v0.1.1'), null);
+	});
+
+	it('lists commits that are only on main', () => {
+		const project = new Project();
+		project.sh(project.colleaguePushes('main', 'echo x > hotfix.txt'));
+		assert.match(
+			project.assertSucceeds('--dry-run'),
+			/Also in this release: 1 commit[^]*colleague on main/
+		);
+	});
+
+	it('does not overwrite an ignored file that main still tracks', () => {
+		const project = new Project();
+		project.sh(project.colleaguePushes('main', 'echo theirs > local.cfg'));
+		project.write('.gitignore', `${project.read('.gitignore')}local.cfg\n`);
+		project.commit(project.mine, 'ignore local.cfg');
+		project.write('local.cfg', 'private\n');
+		const result = project.release();
+		assert.equal(result.status, 1);
+		assert.equal(project.read('local.cfg'), 'private\n');
+		assert.equal(project.onRemote('v0.1.1'), null);
+	});
+
+	it('works in a subfolder, with the changelog above it', () => {
+		const project = new Project();
+		const app = path.join(project.mine, 'app');
+		mkdirSync(app);
+		for (const file of ['package.json', 'release.config.ts'])
+			project.git(project.mine, 'mv', file, `app/${file}`);
+		project.write(
+			'app/release.config.ts',
+			project
+				.read('app/release.config.ts')
+				.replace('publish:', "changelog: { path: '../CHANGELOG.md' },\n\tpublish:")
+		);
+		project.commit(project.mine, 'subfolder');
+		project.git(project.mine, 'push', '-q', 'origin', 'HEAD:development');
+		project.sh(project.colleaguePushes('development', LATE));
+		const result = spawnSync(
+			process.execPath,
+			[path.join(repoRoot, 'bin/release-kit.js'), '0.1.1'],
+			{ cwd: app, env: project.env, encoding: 'utf-8' }
+		);
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		project.assertReleased();
+		assert.match(project.section('development', 'Unreleased'), /- Late\.$/);
+	});
+
+	it('needs the state file to be ignored', () => {
+		const project = new Project();
+		project.write('.gitignore', 'node_modules\n');
+		project.commit(project.mine, 'gitignore');
+		project.assertStops(/Add \.release-kit-state\.json to \.gitignore/, '--dry-run');
+	});
+
+	it('checks the address of the repository before the first change', () => {
+		const project = new Project({ github: true, repo: 'nonsense' });
+		project.assertStops(/Could not parse GitHub owner\/repo/, '--dry-run');
+	});
+
 	it('stops when the tag exists already', () => {
 		const project = new Project();
 		project.git(project.colleague, 'push', '-q', 'origin', 'HEAD:refs/tags/v0.1.1');
@@ -391,6 +493,97 @@ describe('a release', () => {
 		assert.match(result.output, /started on release\/0\.1\.1/);
 		assert.equal(project.hasState, true);
 	});
+});
+
+describe('a run that did not finish', () => {
+	it('starts from the beginning after an error before the commit', () => {
+		const project = new Project();
+		const hook = path.join(project.mine, '.git/hooks/pre-commit');
+		project.executable(hook, "echo 'lint failed' >&2; exit 1");
+		project.assertStops(/lint failed/);
+		assert.equal(project.hasState, false);
+		assert.match(project.read('package.json'), /0\.1\.0/);
+		rmSync(hook);
+		project.assertSucceeds();
+		project.assertReleased();
+	});
+
+	it('never tags a commit with another version', () => {
+		const project = new Project();
+		project.executable(
+			path.join(project.remote, 'hooks/pre-receive'),
+			'exit 1'
+		);
+		project.assertStops(/Nothing was pushed/);
+		rmSync(path.join(project.remote, 'hooks/pre-receive'));
+		project.write(
+			'package.json',
+			project.read('package.json').replace('0.1.1', '0.1.0')
+		);
+		project.commit(project.mine, 'broken');
+		project.assertStops(/package\.json has version 0\.1\.0 in the release commit/);
+	});
+
+	it('is not forgotten when another version is released', () => {
+		const project = new Project();
+		project.write(
+			'.release-kit-state.json',
+			'{ "format": 2, "version": "0.2.0", "completedStep": "commit", "releaseBranch": "release/0.2.0" }'
+		);
+		project.assertStops(/release of 0\.2\.0 is not finished/, '--dry-run');
+		assert.equal(project.hasState, true);
+	});
+
+	it('does not take the tag of someone else for its own', () => {
+		const project = new Project();
+		const hook = path.join(project.remote, 'hooks/pre-receive');
+		project.executable(hook, 'exit 1');
+		project.assertStops(/Nothing was pushed/);
+		rmSync(hook);
+		project.git(project.colleague, 'push', '-q', 'origin', 'HEAD:refs/tags/v0.1.1');
+		const result = project.release();
+		assert.equal(result.status, 1);
+		assert.match(result.output, /exists on origin, but not from release\/0\.1\.1/);
+	});
+
+	it('does not go on with uncommitted changes', () => {
+		const project = new Project({ npm: 'true' });
+		project.stubNpm();
+		const hook = path.join(project.remote, 'hooks/pre-receive');
+		project.executable(hook, 'exit 1');
+		project.assertStops(/Nothing was pushed/);
+		rmSync(hook);
+		project.write('code.txt', 'unfinished\n');
+		assert.match(project.release().output, /ERROR Uncommitted changes/);
+		assert.equal(project.read('code.txt'), 'unfinished\n');
+		project.git(project.mine, 'checkout', 'code.txt');
+
+		writeFileSync(path.join(project.dir, 'npm-down'), '');
+		assert.match(project.release().output, /npm publish failed/);
+		rmSync(path.join(project.dir, 'npm-down'));
+		project.write('code.txt', 'unfinished\n');
+		assert.match(project.release().output, /ERROR Uncommitted changes/);
+		assert.equal(existsSync(path.join(project.dir, 'published/commit')), false);
+	});
+
+	for (const [when, command] of [
+		['after', 'commit'],
+		['before', 'push'],
+		['after', 'push'],
+	] as const) {
+		it(`continues when it was killed right ${when} git ${command}`, () => {
+			const project = new Project();
+			project.stubGit(
+				`case " $* " in *" ${command} "*) true ;; *) false ;; esac && { ${when === 'after' ? '"$git" "$@";' : ''} kill -9 $PPID; exit 1; }`
+			);
+			assert.notEqual(project.release().status, 0);
+			project.unstubGit();
+			if (project.branch() === '')
+				project.git(project.mine, 'checkout', '-q', 'release/0.1.1');
+			project.assertSucceeds();
+			project.assertReleased();
+		});
+	}
 });
 
 describe('work merged into development in the meantime', () => {
@@ -438,6 +631,18 @@ describe('work merged into development in the meantime', () => {
 		project.assertReleased();
 	});
 
+	it('stops when it conflicts with the release only during the push', () => {
+		const project = new Project();
+		project.write('code.txt', 'mine\n');
+		project.commit(project.mine, 'mine');
+		project.prePush(
+			project.colleaguePushes('development', 'echo theirs > code.txt')
+		);
+		project.assertStops(
+			/conflicts with development in:\n {2}code\.txt\nTo include origin\/development[^]*git reset --hard HEAD~1/
+		);
+	});
+
 	it('stops when it conflicts with the release', () => {
 		const project = new Project();
 		project.write('code.txt', 'mine\n');
@@ -445,7 +650,10 @@ describe('work merged into development in the meantime', () => {
 		project.sh(
 			project.colleaguePushes('development', 'echo theirs > code.txt')
 		);
-		project.assertStops(/conflicts with development in:\n {2}code\.txt/);
+		project.assertStops(
+			/conflicts with development in:\n {2}code\.txt/,
+			'--dry-run'
+		);
 	});
 
 	it('stops before the first change when it rewords an entry of the release', () => {
@@ -584,6 +792,40 @@ describe('the npm package', () => {
 		assertPackage(project);
 	});
 
+	it('is not changed by a Git hook that builds during the push', () => {
+		const project = projectWithNewerWork(BUILD);
+		project.prePush(`cd '${project.mine}' && ${BUILD}`);
+		project.assertSucceeds();
+		assertPackage(project);
+	});
+
+	it('counts as published when only the answer of npm was lost', () => {
+		const project = new Project({ npm: BUILD });
+		project.stubNpm();
+		writeFileSync(path.join(project.dir, 'npm-answer-lost'), '');
+		assert.match(project.release().output, /npm publish failed/);
+		writeFileSync(path.join(project.dir, 'npm-down'), '');
+		assert.match(project.assertSucceeds(), /already on npm/);
+		project.assertReleased();
+	});
+
+	it('stops when npm has the version already', () => {
+		const project = new Project({ npm: BUILD });
+		project.stubNpm();
+		writeFileSync(path.join(project.dir, 'published/view'), '"0.1.1"');
+		project.assertStops(/0\.1\.1 is already on npm/, '--dry-run');
+	});
+
+	it('is skipped on resume when either run said --no-publish npm', () => {
+		const project = new Project({ npm: BUILD });
+		project.stubNpm();
+		writeFileSync(path.join(project.dir, 'npm-down'), '');
+		assert.equal(project.release('--no-publish', 'github').status, 1);
+		rmSync(path.join(project.dir, 'npm-down'));
+		project.assertSucceeds('--no-publish', 'npm');
+		assert.equal(existsSync(path.join(project.dir, 'published/commit')), false);
+	});
+
 	it('is built before the push: a failed build publishes nothing', () => {
 		const project = projectWithNewerWork('exit 1');
 		const before = project.assertStops(/Build failed/);
@@ -596,7 +838,7 @@ describe('the npm package', () => {
 		project.stubNpm();
 		const result = project.release();
 		assert.equal(result.status, 1);
-		assert.match(result.output, /The build changed files[^]*code\.txt/);
+		assert.match(result.output, /The build left changes[^]*code\.txt/);
 		assert.equal(project.onRemote('v0.1.1'), null);
 	});
 

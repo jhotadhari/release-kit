@@ -22,13 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   local branches as they were. The merge into `development` was the last step
   before.
 - The npm build runs before the push, so a failed build publishes nothing. The
-  package is built and published from the tag.
+  package is built again and published from the released commit.
 - Local `main` and `development` are updated when they are behind origin. With
   unpushed commits on them the release stops.
 - The new `[Unreleased]` section is part of the merge into `development`, not a
   commit of its own.
-- State files that release-kit before 0.1.0 wrote after the merge into `main`
-  are ignored. Finish such a release with the old version.
+- release-kit stops at a state file of release-kit before 0.1.0, or of another
+  version of the project. Finish such a release first.
+- `.release-kit-state.json` must be ignored by Git.
+- Commits that are only on `main` are listed.
 
 ### Fixed
 
@@ -38,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `[Unreleased]` section. They ended up under the version just released.
 - An outdated local `main` no longer leads to a public tag without `main`.
 - Running release-kit again on another branch no longer deletes the progress.
+- A local tag left behind by a failed release is no longer published instead of
+  the release.
+- Before the push, the release commit is checked for the new version. A resumed
+  release could be tagged without the version bump.
+- After an error in the version bump, the changelog or the release commit, the
+  files are restored, so the command can be run again.
+- `--no-publish` also counts when it is given on resume.
+- A version that npm accepted although the connection failed no longer blocks the
+  rest of the release.
 
 ## [0.0.12] - 2026-12-23
 

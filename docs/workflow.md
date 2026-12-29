@@ -55,10 +55,10 @@ npx release-kit 1.2.0
 | Changelog | Renames `[Unreleased]` → `[1.2.0]` with today's date |
 | Commit | `chore: release v1.2.0` on `release/1.2.0` |
 | Merge | No-fast-forward merges into `main` and `development`, prepared without touching your local branches. `development` gets a new `[Unreleased]` section |
-| Build | Runs the npm build command (if configured) on the commit that gets the tag |
+| Build | Runs the npm build command (if configured) on the commit that gets the tag, to see that it works. It must leave no changes that Git doesn't ignore |
 | Push | Pushes `main`, `development` and the tag `v1.2.0` together: GitHub takes all or nothing. Then your local branches follow |
 | GitHub | Creates a GitHub Release with the changelog section at the tag as body |
-| npm | `npm publish` from the tag (with dist-tag for prereleases) |
+| npm | Builds again and runs `npm publish` on the released commit (with dist-tag for prereleases) |
 
 You end up on `development`. Until the push, nothing is public: a conflict, a failed build or a rejected push
 stops the release and leaves GitHub and your local `main` and `development` as they were.
@@ -74,7 +74,10 @@ Nobody has to wait for a release.
   `[Unreleased]`. Plain Git would file them under the version just released, without a conflict.
 - If `development` moves during the push, release-kit merges again and retries, up to three times. After any other
   error it stops and shows it.
-- It stops when `development` changed a changelog entry of this release, or a file conflicts.
+- It stops when `development` changed or reworded a changelog entry of this release, or a file conflicts. The dry
+  run finds this, too.
+- Commits that are only on `main`, such as a hotfix, become part of the release and are listed. `development` does not
+  get them.
 
 ### Changelog entries under the wrong version
 
@@ -127,10 +130,19 @@ npx release-kit 1.2.0 --no-publish npm      # skip npm publish only
 Fix the problem and run the same command again. release-kit saves its progress to `.release-kit-state.json` after
 each step and continues where it left off.
 
+- **Before the release commit:** the changed files are restored, the next run starts from the beginning.
 - **Before the push:** run it on the release branch.
 - **After the push** (GitHub Release or npm failed): run it from any branch, without uncommitted changes. It builds
-  and publishes from the tag, whatever happened on `development` since.
+  and publishes from the released commit, whatever happened on `development` since. A version that already arrived on
+  npm is not published twice.
 - **The connection dropped during the push:** release-kit can't know whether GitHub took it. It undoes nothing and
   keeps the progress. The next run asks GitHub first.
 
-The state file is removed on success. Add `.release-kit-state.json` to your project's `.gitignore`.
+The state file is removed on success. `.release-kit-state.json` must be in your project's `.gitignore`. release-kit
+stops when it finds one of another version of your project, or one written before release-kit 0.1.0.
+
+## Requirements
+
+- The remote is called `origin`.
+- Changelog headings are `[Unreleased]` or a SemVer version, each only once.
+- Files that Git ignores can still be part of the npm package. The build command should clean its output folder first.

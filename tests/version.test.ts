@@ -134,21 +134,16 @@ describe('getVersionCode', () => {
 
 describe('getCurrentVersionFromFile', () => {
 	let tmpDir: string;
-	const originalExit = process.exit;
 	const originalError = console.error;
 
 	before(() => {
 		tmpDir = join(tmpdir(), `release-kit-version-test-${Date.now()}`);
 		mkdirSync(tmpDir);
-		process.exit = ((code?: number) => {
-			throw new Error(`process.exit(${code})`);
-		}) as typeof process.exit;
 		console.error = () => {};
 	});
 
 	after(() => {
 		rmSync(tmpDir, { recursive: true, force: true });
-		process.exit = originalExit;
 		console.error = originalError;
 	});
 
@@ -196,7 +191,7 @@ describe('getCurrentVersionFromFile', () => {
 			() => {
 				getCurrentVersionFromFile(path);
 			},
-			{ message: /process.exit/ }
+			{ name: 'ReleaseStop' }
 		);
 	});
 });

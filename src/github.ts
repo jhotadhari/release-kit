@@ -39,7 +39,7 @@ function formatOctokitError(err: unknown): string {
 	return String(err);
 }
 
-function parseRepoUrl(repoUrl: string): RepoInfo {
+export function parseRepoUrl(repoUrl: string): RepoInfo {
 	// https://github.com/owner/repo
 	const httpsMatch = repoUrl.match(
 		/https?:\/\/github\.com\/([^/]+)\/(.+?)(?:\.git)?\/?\s*$/

@@ -7,6 +7,7 @@ import {
 } from 'fs';
 import path from 'path';
 import pc from 'picocolors';
+import { ReleaseStop } from './errors';
 
 /** Ordered list of pipeline steps. Order matters — resume compares by index.
  *  Must match the execution order of the steps in src/index.ts. */
@@ -21,10 +22,15 @@ export const STEP_ORDER = [
 
 export type StepKey = (typeof STEP_ORDER)[number];
 
+/** Raised when the meaning of the steps changes. Files before 0.1.0 have none. */
+const STATE_FORMAT = 2;
+
 export interface PipelineState {
 	version: string;
 	completedStep: StepKey;
 	releaseBranch: string;
+	/** The released commit, known from the step `push` on. */
+	released?: string;
 	noPublish?: string[];
 	/** Inverse semantics: true means tests were skipped (--no-test was passed) */
 	noTest?: boolean;
@@ -32,13 +38,10 @@ export interface PipelineState {
 	noLint?: boolean;
 }
 
-const STATE_FILE = '.release-kit-state.json';
+export const STATE_FILE = '.release-kit-state.json';
 
 /** Returns true if `step` has already been completed (index <= completedStep index). */
-export function isCompleted(
-	completedStep: StepKey,
-	step: StepKey
-): boolean {
+export function isCompleted(completedStep: StepKey, step: StepKey): boolean {
 	const completedIdx = STEP_ORDER.indexOf(completedStep);
 	const stepIdx = STEP_ORDER.indexOf(step);
 	// Unknown step key at runtime (e.g. from untyped JSON) — treat as not completed
@@ -59,14 +62,18 @@ export function loadState(cwd: string): PipelineState | null {
 
 	try {
 		const raw = readFileSync(statePath, 'utf-8');
-		const state = JSON.parse(raw) as PipelineState;
+		const { format, ...state } = JSON.parse(raw) as PipelineState & {
+			format?: number;
+		};
+		if (format !== STATE_FORMAT) {
+			throw new ReleaseStop(
+				`${STATE_FILE} was written by another version of release-kit (${state.version ?? 'unknown release'}, last step: ${state.completedStep ?? 'unknown'}). ` +
+					'Finish that release with the version it was started with. If it is finished, delete the file.'
+			);
+		}
 
 		// Basic validation
-		if (
-			!state.version ||
-			!state.completedStep ||
-			!state.releaseBranch
-		) {
+		if (!state.version || !state.completedStep || !state.releaseBranch) {
 			console.warn(
 				pc.yellow(
 					`Invalid ${STATE_FILE} found — ignoring (missing required fields)`
@@ -88,8 +95,7 @@ export function loadState(cwd: string): PipelineState | null {
 		if (!STEP_ORDER.includes(state.completedStep)) {
 			console.warn(
 				pc.yellow(
-					`Invalid ${STATE_FILE}: unknown step "${state.completedStep}" — ignoring. ` +
-						'If release-kit before 0.1.0 wrote it, finish that release with the old version.'
+					`Invalid ${STATE_FILE}: unknown step "${state.completedStep}" — ignoring`
 				)
 			);
 			return null;
@@ -107,6 +113,7 @@ export function loadState(cwd: string): PipelineState | null {
 
 		return state;
 	} catch (err: unknown) {
+		if (err instanceof ReleaseStop) throw err;
 		const message =
 			err instanceof SyntaxError
 				? `Could not parse ${STATE_FILE} (invalid JSON) — ignoring`
@@ -120,7 +127,11 @@ export function loadState(cwd: string): PipelineState | null {
 export function saveState(cwd: string, state: PipelineState): void {
 	const statePath = path.join(cwd, STATE_FILE);
 	const tmpPath = statePath + '.tmp';
-	writeFileSync(tmpPath, JSON.stringify(state, null, 2) + '\n', 'utf-8');
+	writeFileSync(
+		tmpPath,
+		JSON.stringify({ format: STATE_FORMAT, ...state }, null, 2) + '\n',
+		'utf-8'
+	);
 	renameSync(tmpPath, statePath);
 }
 

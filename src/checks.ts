@@ -14,7 +14,7 @@ export async function validateVersionIsHigher(
 	versionFilePath: string,
 	git: SimpleGit
 ): Promise<string> {
-	await git.fetch(['--tags']);
+	await git.fetch();
 	const currentVersion = getCurrentVersionFromFile(versionFilePath);
 
 	if (semver.lte(newVersion, currentVersion)) {

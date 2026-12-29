@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import pc from 'picocolors';
 import semver from 'semver';
-import type { ReleaseConfig, VersionCodeConfig } from './types';
+import type { BumpFile, ReleaseConfig, VersionCodeConfig } from './types';
 import { fatalError } from './errors';
 
 export function getNpmTag(version: string): string | undefined {
@@ -34,12 +34,16 @@ export function getGitHubReleaseFlags(version: string): GitHubReleaseFlags {
  * projects (no package.json) are supported — the version source of truth
  * lives in the gradle file.
  */
-export function getCurrentVersionFromFile(filePath: string): string {
+export function getCurrentVersionFromFile(
+	filePath: string,
+	type: BumpFile['type'] = filePath.endsWith('.json') ? 'json' : 'gradle',
+	key = 'version'
+): string {
 	const content = readFileSync(filePath, 'utf-8');
 
-	if (filePath.endsWith('.json')) {
+	if (type === 'json') {
 		const pkg = JSON.parse(content);
-		return pkg.version as string;
+		return pkg[key] as string;
 	}
 
 	const match = content.match(/versionName\s+["']([^"']+)["']/);

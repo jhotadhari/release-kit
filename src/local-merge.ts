@@ -9,7 +9,15 @@ import {
 	writeChangelog,
 } from './changelog';
 import { ReleaseStop } from './errors';
-import { commitOf, commitsBetween, fileAt, isMerging } from './git';
+import {
+	checkout,
+	commitOf,
+	commitsBetween,
+	conflictsBetween,
+	fileAt,
+	isMerging,
+} from './git';
+import { STATE_FILE } from './state';
 
 /**
  * The local way to get a release into `main` and `development`: both merges are
@@ -28,9 +36,12 @@ export interface LocalMerge {
 	development: string;
 	/** Absolute path. */
 	changelogPath: string;
-	/** Runs on the commit that gets the tag, before anything is pushed. */
+	/** Runs on the commit that gets the tag, before anything is pushed. Throws to stop. */
 	beforePush?: () => void;
 }
+
+export const releaseCommitMessage = (version: string): string =>
+	`chore: release v${version}`;
 
 const PUSH_ATTEMPTS = 3;
 const EMPTY_CHANGELOG = '# Changelog\n';
@@ -100,18 +111,49 @@ async function checkNothingUnpushed(m: LocalMerge): Promise<void> {
 	}
 }
 
+/**
+ * A local tag of this version that origin doesn't have, e.g. left behind by
+ * release-kit before 0.1.0. It may point anywhere.
+ */
+async function checkLocalTag(m: LocalMerge): Promise<void> {
+	const local = await commitOf(m.git, `refs/tags/v${m.version}`);
+	if (local && local !== (await remoteRefs(m)).tag) {
+		throw new ReleaseStop(
+			`There is a local tag v${m.version} (${local.slice(0, 7)}) that is not on origin like this. ` +
+				`Check it and remove it: git tag -d v${m.version}`
+		);
+	}
+}
+
+/** Both merges must work, apart from the changelog of development, which Git does not merge. */
+async function checkNoConflicts(m: LocalMerge): Promise<void> {
+	const prefix = (await m.git.raw(['rev-parse', '--show-prefix'])).trim();
+	const changelog = path.posix.normalize(prefix + changelogFile(m));
+	for (const branch of [m.main, m.development]) {
+		const files = (
+			await conflictsBetween(
+				m.git,
+				`refs/remotes/origin/${branch}`,
+				'HEAD'
+			)
+		).filter((file) => branch === m.main || file !== changelog);
+		if (files.length > 0) {
+			throw new ReleaseStop(
+				`${m.releaseBranch} conflicts with ${branch} in:\n${list(files)}\n` +
+					`Merge origin/${branch} into ${m.releaseBranch} and run release-kit again.`
+			);
+		}
+	}
+}
+
 /** Everything that can be checked before the first change, also in a dry run. */
 export async function checkLocalMerge(
 	m: LocalMerge,
 	options: { started: boolean; changelogCheck: boolean }
 ): Promise<void> {
-	await m.git.fetch(['origin', '--tags']);
+	await m.git.fetch(['origin']);
 	await checkNothingUnpushed(m);
-	if (options.started) return;
-
-	if ((await remoteRefs(m)).tag) {
-		throw new ReleaseStop(`Tag v${m.version} already exists on origin.`);
-	}
+	await checkLocalTag(m);
 
 	const development = `refs/remotes/origin/${m.development}`;
 	const notIncluded = await commitsBetween(m.git, 'HEAD', development);
@@ -123,6 +165,25 @@ export async function checkLocalMerge(
 			)
 		);
 	}
+	const onlyOnMain = await commitsBetween(
+		m.git,
+		'HEAD',
+		`refs/remotes/origin/${m.main}`
+	);
+	if (onlyOnMain.length > 0) {
+		console.log(
+			pc.yellow(
+				`Also in this release: ${onlyOnMain.length} commit(s) that are only on ${m.main}. ` +
+					`${m.development} does not get them:\n${list(onlyOnMain)}`
+			)
+		);
+	}
+	if (options.started) return;
+
+	if ((await remoteRefs(m)).tag) {
+		throw new ReleaseStop(`Tag v${m.version} already exists on origin.`);
+	}
+	await checkNoConflicts(m);
 
 	const file = changelogFile(m);
 	const base = (
@@ -187,11 +248,7 @@ async function returnToReleaseBranch(m: LocalMerge): Promise<void> {
 	try {
 		if (await isMerging(m.git, m.cwd))
 			await m.git.raw(['merge', '--abort']);
-		await m.git.raw([
-			'checkout',
-			'--quiet',
-			m.releaseBranch,
-		]);
+		await checkout(m.git, m.releaseBranch);
 	} catch (err) {
 		console.warn(
 			pc.yellow(
@@ -201,9 +258,25 @@ async function returnToReleaseBranch(m: LocalMerge): Promise<void> {
 	}
 }
 
-const startOver = (m: LocalMerge, source: string): string =>
-	`To include ${source} in this release, on ${m.releaseBranch}: drop the release commit ` +
-	`(git reset --hard HEAD~1), delete .release-kit-state.json, git merge ${source}, and run release-kit again.`;
+async function startOver(m: LocalMerge, source: string): Promise<string> {
+	const message = releaseCommitMessage(m.version);
+	const last = (
+		await m.git.raw([
+			'log',
+			'-1',
+			'--format=%s',
+			m.releaseBranch,
+		])
+	).trim();
+	const undo =
+		last === message
+			? 'drop the release commit (git reset --hard HEAD~1)'
+			: `undo the commit "${message}", which is not the last one any more`;
+	return (
+		`To include ${source} in this release, on ${m.releaseBranch}: ${undo}, ` +
+		`delete ${STATE_FILE}, git merge ${source}, and run release-kit again.`
+	);
+}
 
 /** Merges the release branch into HEAD. `resolve` may settle the files it returns before the commit. */
 async function mergeReleaseBranch(
@@ -219,6 +292,7 @@ async function mergeReleaseBranch(
 			'merge',
 			'--no-ff',
 			'--no-commit',
+			'--no-overwrite-ignore',
 			m.releaseBranch,
 		]);
 	} catch (err) {
@@ -242,7 +316,7 @@ async function mergeReleaseBranch(
 		throw new ReleaseStop(
 			`${m.releaseBranch} conflicts with ${target} in:\n` +
 				`${list(conflicts.split('\n'))}\n` +
-				startOver(m, `origin/${target}`)
+				(await startOver(m, `origin/${target}`))
 		);
 	}
 
@@ -262,12 +336,7 @@ async function mergeIntoDevelopment(
 	m: LocalMerge,
 	developmentBase: string
 ): Promise<string> {
-	await m.git.raw([
-		'checkout',
-		'--quiet',
-		'--detach',
-		developmentBase,
-	]);
+	await checkout(m.git, '--detach', developmentBase);
 	const file = changelogFile(m);
 	const base = (
 		await m.git.raw([
@@ -294,7 +363,7 @@ async function mergeIntoDevelopment(
 			} catch (err) {
 				if (!(err instanceof ReleaseStop)) throw err;
 				throw new ReleaseStop(
-					`${err.message}\n${startOver(m, `origin/${m.development}`)}`
+					`${err.message}\n${await startOver(m, `origin/${m.development}`)}`
 				);
 			}
 			// The merge may have left conflict markers, or removed the file.
@@ -307,15 +376,27 @@ async function mergeIntoDevelopment(
 
 /** Moves the local branches to what is on GitHub now. The release is public, so problems only warn. */
 async function followOrigin(m: LocalMerge, released: string): Promise<void> {
-	try {
-		if (!(await commitOf(m.git, `refs/tags/v${m.version}`))) {
-			await m.git.raw([
-				'tag',
-				`v${m.version}`,
-				released,
-			]);
+	const follow = async (what: string, run: () => Promise<unknown>) => {
+		try {
+			await run();
+		} catch (err) {
+			console.warn(
+				pc.yellow(
+					`v${m.version} is pushed, but the local ${what} could not be updated. ${messageOf(err)}`
+				)
+			);
 		}
-		for (const branch of [m.main, m.development]) {
+	};
+	// Not `git tag`, which may want to sign it or ask for a message.
+	await follow('tag', () =>
+		m.git.raw([
+			'update-ref',
+			`refs/tags/v${m.version}`,
+			released,
+		])
+	);
+	for (const branch of [m.main, m.development]) {
+		await follow(branch, async () => {
 			const remote = `refs/remotes/origin/${branch}`;
 			const local = await commitOf(m.git, `refs/heads/${branch}`);
 			if (!local) {
@@ -326,7 +407,7 @@ async function followOrigin(m: LocalMerge, released: string): Promise<void> {
 					`origin/${branch}`,
 				]);
 			} else if (local !== (await commitOf(m.git, remote))) {
-				// Checked for unpushed commits before, `fetch` refuses anything but a fast-forward.
+				// `fetch` refuses anything but a fast-forward, and a branch checked out elsewhere.
 				await m.git.raw([
 					'fetch',
 					'--quiet',
@@ -334,19 +415,13 @@ async function followOrigin(m: LocalMerge, released: string): Promise<void> {
 					`${remote}:refs/heads/${branch}`,
 				]);
 			}
-		}
-	} catch (err) {
-		console.warn(
-			pc.yellow(
-				`v${m.version} is pushed, but a local branch could not be updated. Run git pull there. ${messageOf(err)}`
-			)
-		);
+		});
 	}
 }
 
 /** True if the tag on GitHub is the merge of this release branch. */
 async function isThisRelease(m: LocalMerge, tag: string): Promise<boolean> {
-	await m.git.fetch(['origin', '--tags']);
+	await m.git.fetch(['origin']);
 	const tip = await commitOf(m.git, `refs/heads/${m.releaseBranch}`);
 	return tip !== null && (await commitOf(m.git, `${tag}^2`)) === tip;
 }
@@ -388,12 +463,7 @@ export async function mergeAndPush(m: LocalMerge): Promise<string> {
 				`v${m.version} is already on GitHub, continuing after the push`
 			)
 		);
-		await m.git.raw([
-			'checkout',
-			'--quiet',
-			'--detach',
-			remote.tag,
-		]);
+		await checkout(m.git, '--detach', remote.tag);
 		await followOrigin(m, remote.tag);
 		return remote.tag;
 	}
@@ -415,38 +485,26 @@ export async function mergeAndPush(m: LocalMerge): Promise<string> {
 
 async function prepareAndPush(m: LocalMerge): Promise<string> {
 	const { git } = m;
-	await git.fetch(['origin', '--tags']);
+	await git.fetch(['origin']);
 	await checkNothingUnpushed(m);
+	await checkLocalTag(m);
 
 	const mainBase = (await commitOf(git, `refs/remotes/origin/${m.main}`))!;
 	console.log(pc.blue(`Merging ${m.releaseBranch} into ${m.main}…`));
-	await git.raw([
-		'checkout',
-		'--quiet',
-		'--detach',
-		mainBase,
-	]);
+	await checkout(git, '--detach', mainBase);
 	const released = await mergeReleaseBranch(
 		m,
 		m.main,
 		`Merge branch '${m.releaseBranch}'`
 	);
 
-	if (m.beforePush) {
-		m.beforePush();
-		const changed = (
-			await git.raw([
-				'diff',
-				'--name-only',
-				'HEAD',
-			])
-		).trim();
-		if (changed) {
-			throw new ReleaseStop(
-				'The build changed files that are under version control, so the package would differ from the release:\n' +
-					list(changed.split('\n'))
-			);
-		}
+	m.beforePush?.();
+	const { files } = await git.status();
+	if (files.length > 0) {
+		throw new ReleaseStop(
+			'The build left changes that Git does not ignore, so the package would differ from the release:\n' +
+				list(files.map((file) => file.path))
+		);
 	}
 
 	for (let attempt = 1; ; attempt++) {
@@ -463,6 +521,7 @@ async function prepareAndPush(m: LocalMerge): Promise<string> {
 			await git.raw([
 				'push',
 				'--atomic',
+				'--no-follow-tags',
 				'origin',
 				`${released}:refs/heads/${m.main}`,
 				`${merged}:refs/heads/${m.development}`,
@@ -478,7 +537,7 @@ async function prepareAndPush(m: LocalMerge): Promise<string> {
 				throw unreachable(m, err);
 			}
 			if (remote.tag === released) {
-				await git.fetch(['origin', '--tags']).catch(() => undefined);
+				await git.fetch(['origin']).catch(() => undefined);
 				return released;
 			}
 			if (remote.tag || remote.main !== mainBase) {
@@ -496,7 +555,7 @@ async function prepareAndPush(m: LocalMerge): Promise<string> {
 					`Nothing was pushed: ${m.development} moved on GitHub during each of ${PUSH_ATTEMPTS} attempts. Run the same command again.`
 				);
 			}
-			await git.fetch(['origin', '--tags']);
+			await git.fetch(['origin']);
 			console.log(
 				pc.yellow(
 					`${m.development} moved on GitHub, merging again. Not in this release:\n` +

@@ -60,14 +60,18 @@ describe('loadState', () => {
 		assert.equal(loaded!.noLint, false);
 	});
 
-	it('ignores the steps of release-kit before 0.1.0', () => {
-		for (const completedStep of ['merge_main', 'unreleased', 8]) {
-			saveState(tmpDir, {
-				version: '0.0.4',
-				completedStep: completedStep as never,
-				releaseBranch: 'release/0.0.4',
-			});
-			assert.equal(loadState(tmpDir), null);
+	it('stops at a file of release-kit before 0.1.0, whatever its step', () => {
+		for (const completedStep of ['bump', 'npm_publish', 'merge_main', 8]) {
+			writeFileSync(
+				join(tmpDir, '.release-kit-state.json'),
+				JSON.stringify({
+					version: '0.0.4',
+					completedStep,
+					releaseBranch: 'release/0.0.4',
+				}),
+				'utf-8'
+			);
+			assert.throws(() => loadState(tmpDir), /another version of release-kit/);
 		}
 	});
 
@@ -84,6 +88,7 @@ describe('loadState', () => {
 		writeFileSync(
 			join(tmpDir, '.release-kit-state.json'),
 			JSON.stringify({
+				format: 2,
 				completedStep: 'bump',
 				releaseBranch: 'release/x',
 			}),

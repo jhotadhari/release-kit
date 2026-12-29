@@ -16,7 +16,8 @@ export async function gitStageAllAndCommit(
 	git: SimpleGit,
 	message: string
 ): Promise<void> {
-	await git.add('.');
+	// The tree was clean before, so everything belongs to the release, also above the current folder.
+	await git.add('-A');
 	await git.commit(message);
 	console.log(pc.green(`Committed: ${message}`));
 }
@@ -79,4 +80,41 @@ export async function isMerging(git: SimpleGit, cwd: string): Promise<boolean> {
 		])
 	).trim();
 	return existsSync(path.resolve(cwd, file));
+}
+
+/** Switches without overwriting files that Git ignores but the target tracks. */
+export async function checkout(
+	git: SimpleGit,
+	...target: string[]
+): Promise<void> {
+	await git.raw([
+		'checkout',
+		'--quiet',
+		'--no-overwrite-ignore',
+		...target,
+	]);
+}
+
+/**
+ * Files in which merging `theirs` into `ours` conflicts, without touching the
+ * working tree. Empty when Git is too old for it (< 2.38).
+ */
+export async function conflictsBetween(
+	git: SimpleGit,
+	ours: string,
+	theirs: string
+): Promise<string[]> {
+	try {
+		const output = await git.raw([
+			'merge-tree',
+			'--write-tree',
+			'--name-only',
+			'--no-messages',
+			ours,
+			theirs,
+		]);
+		return output.split('\n').slice(1).filter(Boolean);
+	} catch {
+		return [];
+	}
 }

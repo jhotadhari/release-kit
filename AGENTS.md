@@ -44,9 +44,11 @@ There is no build step — the package runs directly via `tsx`. The package is `
 4. Bump version in all configured files
 5. Release changelog section
 6. Git commit on release branch
-7. Merge into main and development, npm build, atomic push of both and the tag
+7. Merge into main and development, check version and changelog, npm build, atomic push of both and the tag
 8. Create/update GitHub Release (notes from the tag)
-9. npm publish from the tag (if configured)
+9. Build again, npm publish from the released commit (if configured)
+
+Everything after the push uses the hash of the released commit (`released` in the state), never a branch or the local tag. The state is saved from the step `commit` on; before that, an error restores the files.
 
 A new step is a key in `STEP_ORDER` (`src/state.ts`) and a `step('<key>', …)` call at the same place in `src/index.ts`. Before step 7 it belongs before the commit, because the push needs a clean tree.
 

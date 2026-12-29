@@ -43,14 +43,43 @@ export function releaseChangelog(
 
 type Changes = Release['changes'];
 
-function unreleasedOf(changelog: Changelog, where: string): Release {
-	const found = changelog.releases.filter((r) => !r.version);
-	if (found.length > 1) {
-		throw new ReleaseStop(
-			`CHANGELOG.md has more than one [Unreleased] section ${where}.`
-		);
+/** The parser accepts these, but writing the file again would mix up or lose sections. */
+export function checkSectionsAreUnique(
+	changelog: Changelog,
+	where: string
+): void {
+	const seen = new Set<string>();
+	for (const { version } of changelog.releases) {
+		const heading = version ?? 'Unreleased';
+		if (seen.has(heading)) {
+			throw new ReleaseStop(
+				`CHANGELOG.md ${where} has more than one section [${heading}]` +
+					(version
+						? '.'
+						: ' (headings that are not a SemVer version count as [Unreleased], too).')
+			);
+		}
+		seen.add(heading);
 	}
-	return found[0] ?? new Release();
+}
+
+function parseUnique(content: string, where: string): Changelog {
+	const changelog = parseChangelog(content);
+	checkSectionsAreUnique(changelog, where);
+	return changelog;
+}
+
+const unreleasedOf = (changelog: Changelog): Release =>
+	changelog.releases.find((r) => !r.version) ?? new Release();
+
+/** The changes whose text is not in `known`. A text that is there once more than in `known` is left once. */
+function without(changes: Change[], known: Change[]): Change[] {
+	const texts = known.map(String);
+	return changes.filter((change) => {
+		const i = texts.indexOf(String(change));
+		if (i !== -1) texts.splice(i, 1);
+		return i === -1;
+	});
 }
 
 /**
@@ -61,10 +90,9 @@ function unreleasedOf(changelog: Changelog, where: string): Release {
  */
 export function lateChanges(base: string, development: string): Changes {
 	const before = unreleasedOf(
-		parseChangelog(base),
-		'where the release branch was cut'
+		parseUnique(base, 'where the release branch was cut')
 	);
-	const now = unreleasedOf(parseChangelog(development), 'on development');
+	const now = unreleasedOf(parseUnique(development, 'on development'));
 	const late: Changes = new Release().changes;
 	const lost: string[] = [];
 
@@ -72,13 +100,9 @@ export function lateChanges(base: string, development: string): Changes {
 		lost.push(before.description.trim() || now.description.trim());
 	}
 	for (const [type, changes] of now.changes) {
-		const known = (before.changes.get(type) ?? []).map(String);
-		const current = changes.map(String);
-		late.set(
-			type,
-			changes.filter((change) => !known.includes(String(change)))
-		);
-		lost.push(...known.filter((text) => !current.includes(text)));
+		const known = before.changes.get(type) ?? [];
+		late.set(type, without(changes, known));
+		lost.push(...without(known, changes).map(String));
 	}
 
 	if (lost.length > 0) {
@@ -118,9 +142,9 @@ export function mergeChangelogs(
 	version: string,
 	contents: { base: string; development: string; release: string }
 ): Changelog {
-	const base = parseChangelog(contents.base);
-	const development = parseChangelog(contents.development);
-	const release = parseChangelog(contents.release);
+	const base = parseUnique(contents.base, 'where the release branch was cut');
+	const development = parseUnique(contents.development, 'on development');
+	const release = parseUnique(contents.release, 'on the release branch');
 
 	const released = release.findRelease(version);
 	if (!released) {
@@ -145,17 +169,23 @@ export function mergeChangelogs(
 	}
 
 	const unreleased = new Release();
-	const alreadyReleased = [...released.changes.values()].flat().map(String);
-	lateChanges(contents.base, contents.development).forEach(
-		(changes: Change[], type) => {
-			unreleased.changes.set(
-				type,
-				changes.filter(
-					(change) => !alreadyReleased.includes(String(change))
-				)
-			);
-		}
-	);
+	const before = unreleasedOf(base).changes;
+	const late = lateChanges(contents.base, contents.development);
+	for (const [type, changes] of late) {
+		// Entries of the release that came in on the release branch itself may be on development as well.
+		const own = without(
+			released.changes.get(type) ?? [],
+			before.get(type) ?? []
+		);
+		unreleased.changes.set(type, without(changes, own));
+	}
+	// Written on the release branch after its changelog was released.
+	const leftOver = unreleasedOf(release);
+	for (const [type, changes] of leftOver.changes) {
+		const target = unreleased.changes.get(type)!;
+		target.push(...without(changes, target));
+	}
+	unreleased.description = leftOver.description;
 	result.addRelease(unreleased);
 	result.addRelease(released);
 
@@ -190,8 +220,8 @@ function entriesBySection(content: string): Map<string, string[]> {
 			open = false;
 		} else if (/^#|^\[[^\]]+\]: |^---/.test(line)) {
 			open = false;
-		} else if (entries && /^[-*+] /.test(line)) {
-			entries.push(line.slice(2));
+		} else if (entries && /^ ?[-*+] /.test(line)) {
+			entries.push(line.trimStart().slice(2));
 			open = true;
 		} else if (entries && open) {
 			entries[entries.length - 1] += ` ${line}`;

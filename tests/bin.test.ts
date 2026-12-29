@@ -72,7 +72,7 @@ function createConsumer(packageType: 'module' | undefined): string {
 		path.join(dir, 'CHANGELOG.md'),
 		'# Changelog\n\n## [Unreleased]\n\n### Added\n\n- Something new\n'
 	);
-	writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
+	writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n.release-kit-state.json\n');
 
 	// Resolve the package the way a consumer install does.
 	mkdirSync(path.join(dir, 'node_modules/@jhotadhari'), { recursive: true });
