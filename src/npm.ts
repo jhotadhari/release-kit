@@ -1,6 +1,8 @@
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
+import { readFileSync } from 'fs';
+import path from 'path';
 import pc from 'picocolors';
-import { fatalError } from './checks';
+import { ReleaseStop } from './errors';
 import { getNpmTag } from './version';
 
 export function runBuild(command: string, root: string): void {
@@ -8,9 +10,46 @@ export function runBuild(command: string, root: string): void {
 	try {
 		execSync(command, { stdio: 'inherit', cwd: root });
 	} catch {
-		fatalError('Build failed. Fix build errors before publishing.');
+		throw new ReleaseStop(
+			'Build failed. Fix build errors before publishing.'
+		);
 	}
 	console.log(pc.green('Build completed'));
+}
+
+/** What the registry knows about a version: `null` if it isn't there or can't be asked. */
+export function publishedOnNpm(
+	version: string,
+	root: string
+): { gitHead?: string } | null {
+	try {
+		const { name, publishConfig = {} } = JSON.parse(
+			readFileSync(path.join(root, 'package.json'), 'utf-8')
+		) as { name: string; publishConfig?: Record<string, unknown> };
+		// `npm publish` uses these, `npm view` would not.
+		const registries = Object.entries(publishConfig)
+			.filter(([key]) => key === 'registry' || key.endsWith(':registry'))
+			.map(([key, value]) => `--${key}=${String(value)}`);
+		const result = spawnSync(
+			'npm',
+			[
+				'view',
+				`${name}@${version}`,
+				'version',
+				'gitHead',
+				'--json',
+				...registries,
+			],
+			{ cwd: root, encoding: 'utf-8' }
+		);
+		if (result.status !== 0 || !result.stdout.trim()) return null;
+		const data = JSON.parse(result.stdout) as
+			string | { version?: string; gitHead?: string };
+		if (typeof data === 'string') return data === version ? {} : null;
+		return data.version === version ? { gitHead: data.gitHead } : null;
+	} catch {
+		return null;
+	}
 }
 
 export function npmPublish(
@@ -33,7 +72,7 @@ export function npmPublish(
 			cwd: root,
 		});
 	} catch {
-		fatalError('npm publish failed');
+		throw new ReleaseStop('npm publish failed');
 	}
 
 	if (dryRun) {

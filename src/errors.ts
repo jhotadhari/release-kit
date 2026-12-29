@@ -1,6 +1,9 @@
-import pc from 'picocolors';
+/** Stops the release with a message for the user. `release()` prints it. */
+export class ReleaseStop extends Error {
+	override name = 'ReleaseStop';
+}
 
+/** Throws instead of ending the process, so that callers can clean up. */
 export function fatalError(message: string): never {
-	console.error(pc.red('ERROR'), message);
-	process.exit(1);
+	throw new ReleaseStop(message);
 }

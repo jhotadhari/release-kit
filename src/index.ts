@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'fs';
+import path from 'path';
 import pc from 'picocolors';
 import type { ParsedArgs } from './cli';
 import { parseArgs } from './cli';
@@ -12,32 +14,56 @@ import {
 	checkGitHubToken,
 	checkNpmAuth,
 	runPreflights,
-	fatalError,
 } from './checks';
+import { fatalError, ReleaseStop } from './errors';
 import { getCurrentVersionFromFile, bumpAllFiles } from './version';
-import { releaseChangelog, addUnreleasedSection } from './changelog';
 import {
+	checkSectionsAreUnique,
+	parseChangelog,
+	readChangelog,
+	releaseBodyOf,
+	releaseChangelog,
+} from './changelog';
+import {
+	checkout,
+	commitOf,
 	createGit,
+	fileAt,
 	getCurrentBranch,
 	gitStageAllAndCommit,
-	gitMergeToMain,
-	gitTagAndPush,
-	gitMergeToDevelopment,
-	gitStageChangelogAndCommit,
-	gitPush,
 } from './git';
-import { createGitHubRelease } from './github';
-import { runBuild, npmPublish } from './npm';
 import {
-	loadState,
-	saveState,
+	checkLocalMerge,
+	isReleaseCommit,
+	mergeAndPush,
+	releaseCommitMessage,
+	type LocalMerge,
+} from './local-merge';
+import { createGitHubRelease, parseRepoUrl } from './github';
+import { npmPublish, publishedOnNpm, runBuild } from './npm';
+import {
+	STATE_FILE,
 	clearState,
 	isCompleted,
+	loadState,
+	saveState,
+	type PipelineState,
 	type StepKey,
 } from './state';
+import type { SimpleGit } from 'simple-git';
 import type { ReleaseConfig } from './types';
 
 export const release = async (userConfig: ReleaseConfig): Promise<void> => {
+	try {
+		await runRelease(userConfig);
+	} catch (err) {
+		if (!(err instanceof ReleaseStop)) throw err;
+		console.error(pc.red('ERROR'), err.message);
+		process.exit(1);
+	}
+};
+
+const runRelease = async (userConfig: ReleaseConfig): Promise<void> => {
 	const cwd = process.cwd();
 	const config = resolveConfig(cwd, userConfig);
 
@@ -79,52 +105,41 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 	}
 
 	// Check for resume state before pre-flight (some checks depend on it)
-	const releaseBranch = await getCurrentBranch(git);
-	const existingState = loadState(cwd);
+	const currentBranch = await getCurrentBranch(git);
+	const progress = loadState(cwd);
+	const state =
+		progress ?? (await committedBefore(git, version, currentBranch));
+	const releaseBranch = state?.releaseBranch ?? currentBranch;
+	const completedStep = state?.completedStep ?? null;
 
-	if (existingState) {
-		if (existingState.version !== version) {
-			console.warn(
-				pc.yellow(
-					`State file version (${existingState.version}) does not match ${version} — starting fresh.`
-				)
-			);
-			clearState(cwd);
-		} else if (existingState.releaseBranch !== releaseBranch) {
-			// After merge_main or merge_development, the branch legitimately changes.
-			// Don't clear state if we're past a merge step — the branch switch is expected.
-			const pastMergeMain = isCompleted(
-				existingState.completedStep,
-				'merge_main'
-			);
-			if (pastMergeMain) {
-				console.log(
-					pc.blue(
-						`Resuming from step "${existingState.completedStep}" (state branch: ${existingState.releaseBranch}, current: ${releaseBranch})`
-					)
-				);
-			} else {
-				console.warn(
-					pc.yellow(
-						`State file branch (${existingState.releaseBranch}) does not match ${releaseBranch} — starting fresh.`
-					)
-				);
-				clearState(cwd);
-			}
-		} else {
-			console.log(
-				pc.blue(`Resuming from step "${existingState.completedStep}"`)
-			);
-		}
+	if (state && state.version !== version) {
+		fatalError(
+			`The release of ${state.version} is not finished (last step: ${state.completedStep}). ` +
+				`Finish it with release-kit ${state.version}. If you don't want it any more, delete ${STATE_FILE}.`
+		);
+	}
+	if (
+		state &&
+		releaseBranch !== currentBranch &&
+		!isCompleted(state.completedStep, 'push')
+	) {
+		// After the push the branch no longer matters: the rest runs on the released commit.
+		fatalError(
+			`The release of ${version} was started on ${releaseBranch}. Check that branch out and run release-kit again. ` +
+				'If Git refuses because a merge was interrupted: git merge --abort, or git reset --hard, which drops uncommitted changes.'
+		);
+	}
+	if (state) {
+		console.log(pc.blue(`Resuming from step "${state.completedStep}"`));
 	}
 
-	const state = loadState(cwd);
-	const completedStep = state?.completedStep ?? null;
-	const stateBranch = state?.releaseBranch ?? releaseBranch;
-
-	// Restore saved flags on resume (state values take precedence over CLI args).
+	// Restore saved flags on resume, a flag of either run counts.
 	// noTest/noLint store inverse semantics: true means "was skipped" (--no-test / --no-lint).
-	const effectiveNoPublish = state?.noPublish ?? args.noPublish;
+	const effectiveNoPublish = [
+		...new Set([...(state?.noPublish ?? []), ...args.noPublish]),
+	];
+
+	let released = state?.released;
 
 	const done = (step: StepKey) =>
 		completedStep ? isCompleted(completedStep, step) : false;
@@ -138,6 +153,8 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 	};
 
 	// 2. Pre-flight validations (some skipped on resume)
+	// First, because changes of an interrupted run would confuse the other checks
+	await checkCleanWorkingTree(git);
 	if (!done('bump')) {
 		const currentVersion = await validateVersionIsHigher(
 			version,
@@ -148,12 +165,6 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 	} else {
 		console.log(pc.yellow('Skipping version check (already bumped)'));
 	}
-	// Clean-tree check: skip if already committed (dirty files from bump/changelog are expected)
-	if (!done('commit')) {
-		await checkCleanWorkingTree(git);
-	} else {
-		console.log(pc.yellow('Skipping clean tree check (already committed)'));
-	}
 	if (config.changelog && !done('changelog')) {
 		checkChangelogHasUnreleased(changelogPath);
 		checkChangelogSections(changelogPath);
@@ -162,37 +173,59 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 			pc.yellow('Skipping [Unreleased] check (already released)')
 		);
 	}
-	if (!done('merge_main')) {
+	const merge: LocalMerge = {
+		git,
+		cwd,
+		version,
+		repo: config.repo,
+		releaseBranch,
+		main: config.branches!.main!,
+		development: config.branches!.development!,
+		changelogPath,
+		beforePush: () => {
+			checkReleaseContent();
+			buildForNpm();
+		},
+	};
+	if (!done('push')) {
 		await checkBranchIsRelease(git, config.branches!.releasePrefix!);
-	} else if (!done('merge_development')) {
-		const branch = (await git.branch()).current;
-		if (branch !== config.branches!.main!) {
+		if (!(await git.raw(['check-ignore', STATE_FILE]).catch(() => ''))) {
 			fatalError(
-				`Expected branch "${config.branches!.main!}" (already merged to main), got "${branch}"`
+				`Add ${STATE_FILE} to .gitignore: release-kit keeps its progress there.`
 			);
 		}
-		console.log(pc.yellow('Skipping release branch check (on main)'));
-	} else {
-		const branch = (await git.branch()).current;
-		if (branch !== config.branches!.development!) {
-			fatalError(
-				`Expected branch "${config.branches!.development!}" (already merged back), got "${branch}"`
-			);
+		if (!done('commit')) {
+			checkSectionsAreUnique(readChangelog(changelogPath), '');
 		}
-		console.log(
-			pc.yellow('Skipping release branch check (on development)')
-		);
+		await checkLocalMerge(merge, {
+			started: done('commit'),
+			maybePushed: progress !== null,
+			changelogCheck: args.changelogCheck,
+		});
 	}
+	if (shouldPublish('github')) parseRepoUrl(config.repo);
 	if (shouldPublish('github') && !done('github_release')) {
 		checkGitHubToken();
 	}
 	if (shouldPublish('npm') && !done('npm_publish')) {
 		checkNpmAuth();
+		if (!done('push') && publishedOnNpm(version, cwd)) {
+			fatalError(`${version} is already on npm.`);
+		}
 	}
-	// Re-apply saved flags on resume
-	const preflightTest = state?.noTest ? false : args.test;
-	const preflightLint = state?.noLint ? false : args.lint;
-	runPreflights(config, cwd, { test: preflightTest, lint: preflightLint });
+	if (!done('push')) {
+		// Re-apply saved flags on resume
+		const preflightTest = state?.noTest ? false : args.test;
+		const preflightLint = state?.noLint ? false : args.lint;
+		runPreflights(config, cwd, {
+			test: preflightTest,
+			lint: preflightLint,
+		});
+		await checkCleanWorkingTree(
+			git,
+			'The checks (typecheck, lint, tests) left changes. Commit them, or let Git ignore them:'
+		);
+	}
 
 	// 3. Dry-run: stop here, before any mutations
 	if (dryRun) {
@@ -213,7 +246,8 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 		saveState(cwd, {
 			version,
 			completedStep: step,
-			releaseBranch: stateBranch,
+			releaseBranch,
+			released,
 			noPublish:
 				effectiveNoPublish.length > 0 ? effectiveNoPublish : undefined,
 			// Inverse semantics: true means "was skipped" (--no-test / --no-lint)
@@ -221,97 +255,183 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 			noLint: state?.noLint ?? (args.lint ? undefined : true),
 		});
 
-	// 4. Bump version in all configured files
-	if (!done('bump')) {
-		const currentVersion = getCurrentVersionFromFile(versionFilePath);
-		bumpAllFiles(config, currentVersion, version);
-		save('bump');
-	}
+	/** Runs a step unless an earlier run completed it. New steps: add the key to `STEP_ORDER`, too. */
+	const step = async (
+		key: StepKey,
+		run: () => void | Promise<void>
+	): Promise<void> => {
+		if (done(key)) return;
+		await run();
+		// Until the commit there is only changed files, which are restored on an error.
+		if (isCompleted(key, 'commit')) save(key);
+	};
 
-	// 5. Release changelog
-	if (!done('changelog')) {
-		if (config.changelog !== undefined) {
-			releaseChangelog(version, changelogPath, config.repo);
+	/** Before the push: the commit that gets the tag must be this version, whatever happened before. */
+	function checkReleaseContent(): void {
+		for (const { path: file, type, key } of pkgs!) {
+			const found = getCurrentVersionFromFile(file, type, key);
+			if (found !== version) {
+				fatalError(
+					`${path.relative(cwd, file)} has version ${found} in the release commit, not ${version}. Nothing was pushed.`
+				);
+			}
 		}
-		save('changelog');
 	}
 
-	// 6. Stage & commit on release branch
-	if (!done('commit')) {
-		await gitStageAllAndCommit(git, `chore: release v${version}`);
-		save('commit');
+	function buildForNpm(): void {
+		const npmConfig = config.publish?.npm;
+		const buildCommand =
+			typeof npmConfig === 'object' && npmConfig.buildCommand;
+		if (buildCommand && shouldPublish('npm')) runBuild(buildCommand, cwd);
 	}
 
-	// 7. Merge to main, tag, push
-	if (!done('merge_main')) {
-		await gitMergeToMain(git, stateBranch, config.branches!.main!);
-		await gitTagAndPush(git, version);
-		save('merge_main');
+	const filesBefore = new Map(
+		[...pkgs.map((bumpFile) => bumpFile.path), changelogPath].map(
+			(file) => [file, readFileSync(file)] as const
+		)
+	);
+	try {
+		// 4. Bump version in all configured files
+		await step('bump', () => {
+			const currentVersion = getCurrentVersionFromFile(versionFilePath);
+			bumpAllFiles(config, currentVersion, version);
+		});
+
+		// 5. Release changelog
+		await step('changelog', () =>
+			releaseChangelog(version, changelogPath, config.repo)
+		);
+
+		// 6. Stage & commit on release branch
+		await step('commit', () =>
+			gitStageAllAndCommit(git, releaseCommitMessage(version))
+		);
+	} catch (err) {
+		// The tree was clean before, so the next run can start from the beginning.
+		if (!done('commit')) {
+			try {
+				for (const [file, content] of filesBefore)
+					writeFileSync(file, content);
+				await git.raw(['reset', '--quiet']);
+			} catch (restoreError) {
+				console.warn(
+					pc.yellow(
+						`Could not restore the changed files, git status shows them: ${String(restoreError)}`
+					)
+				);
+			}
+		}
+		throw err;
 	}
 
-	// 8. GitHub release
-	if (!done('github_release')) {
-		if (shouldPublish('github')) {
+	// 7. Merge into main and development, build for npm, push both and the tag at once
+	await step('push', async () => {
+		released = await mergeAndPush(merge);
+	});
+
+	// From here on the release is public. Everything below uses the released
+	// commit by its hash: a branch or a local tag could be something else.
+	const tag = `v${version}`;
+	try {
+		await checkout(git, '--detach', released!);
+
+		// 8. GitHub release
+		await step('github_release', async () => {
+			if (!shouldPublish('github')) {
+				console.log(pc.yellow('Skipping GitHub release'));
+				return;
+			}
+			const changelogFile = path
+				.relative(cwd, changelogPath)
+				.split(path.sep)
+				.join('/');
+			const changelog = await fileAt(git, released!, changelogFile);
 			const githubConfig = config.publish?.github;
-			const githubOptions =
-				typeof githubConfig === 'object' ? githubConfig : undefined;
 			await createGitHubRelease(
 				version,
 				config.repo,
-				changelogPath,
-				githubOptions
+				releaseBodyOf(version, parseChangelog(changelog ?? '')),
+				typeof githubConfig === 'object' ? githubConfig : undefined
 			);
-		} else {
-			console.log(pc.yellow('Skipping GitHub release'));
-		}
-		save('github_release');
-	}
+		});
 
-	// 9. Build and npm publish
-	if (!done('npm_publish')) {
-		const npmConfig = config.publish?.npm;
-		if (shouldPublish('npm')) {
-			const buildCommand =
-				typeof npmConfig === 'object'
-					? (npmConfig.buildCommand ?? false)
-					: false;
-			if (buildCommand) {
-				runBuild(buildCommand, cwd);
+		// 9. npm publish. The build before the push only showed that it works: since
+		// then, a Git hook or another branch may have changed its output.
+		await step('npm_publish', async () => {
+			if (!shouldPublish('npm')) {
+				if (effectiveNoPublish.includes('npm')) {
+					console.log(pc.yellow('Skipping npm publish'));
+				}
+				return;
+			}
+			const onNpm = publishedOnNpm(version, cwd);
+			if (onNpm) {
+				if (onNpm.gitHead && onNpm.gitHead !== released) {
+					fatalError(
+						`${version} on npm was published from another commit (${onNpm.gitHead}).`
+					);
+				}
+				console.log(pc.green(`${version} is already on npm`));
+				return;
+			}
+			buildForNpm();
+			if (
+				(await commitOf(git, 'HEAD')) !== released ||
+				!(await git.status()).isClean()
+			) {
+				fatalError(
+					'The build changed the released files or commit. Nothing was published to npm.'
+				);
 			}
 			npmPublish(version, false, cwd);
-		} else if (effectiveNoPublish.includes('npm')) {
-			console.log(pc.yellow('Skipping npm publish'));
-		}
-		save('npm_publish');
-	}
-
-	// 10. Merge to development
-	if (!done('merge_development')) {
-		await gitMergeToDevelopment(
-			git,
-			stateBranch,
-			config.branches!.development!
+		});
+	} catch (err) {
+		console.error(
+			pc.yellow(
+				`${tag} is on GitHub, but the release is not finished. Fix the problem and run the same command again.`
+			)
 		);
-		save('merge_development');
+		await goToDevelopment();
+		fatalError(err instanceof Error ? err.message : String(err));
 	}
+	await goToDevelopment();
 
-	// 11. Re-add [Unreleased] section, commit, push
-	if (!done('unreleased')) {
-		if (config.changelog !== undefined) {
-			addUnreleasedSection(changelogPath, config.repo);
-			await gitStageChangelogAndCommit(
-				git,
-				changelogPath,
-				'chore: add [Unreleased] section to CHANGELOG.md'
+	async function goToDevelopment(): Promise<void> {
+		try {
+			await checkout(git, merge.development);
+		} catch (err) {
+			console.warn(
+				pc.yellow(
+					`Could not check out ${merge.development}: ${err instanceof Error ? err.message : String(err)}`
+				)
 			);
-			await gitPush(git);
 		}
-		save('unreleased');
 	}
 
 	clearState(cwd);
 	console.log(pc.green(`Done — v${version} published successfully.`));
 };
+
+/**
+ * The state of a run that was interrupted between the release commit and saving
+ * its progress.
+ */
+async function committedBefore(
+	git: SimpleGit,
+	version: string,
+	releaseBranch: string
+): Promise<PipelineState | null> {
+	const last = await git
+		.raw([
+			'log',
+			'-1',
+			'--format=%s',
+		])
+		.catch(() => '');
+	return isReleaseCommit(last, version)
+		? { version, completedStep: 'commit', releaseBranch }
+		: null;
+}
 
 // Re-export for consumers
 export { defineConfig } from './types';
