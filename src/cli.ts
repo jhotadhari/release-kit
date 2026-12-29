@@ -7,6 +7,7 @@ export interface ParsedArgs {
 	dryRun: boolean;
 	test: boolean;
 	lint: boolean;
+	changelogCheck: boolean;
 	noPublish: string[];
 }
 
@@ -54,6 +55,10 @@ export function parseArgs(argv: string[] = process.argv): ParsedArgs {
 		.option('--no-test', 'Skip tests pre-flight')
 		.option('--no-lint', 'Skip lint pre-flight')
 		.option(
+			'--no-changelog-check',
+			'Allow new entries in the sections of versions that are already released'
+		)
+		.option(
 			'--no-publish [targets]',
 			'Skip publish steps: "github", "npm", or comma-separated (empty = skip all)'
 		)
@@ -76,6 +81,7 @@ export function parseArgs(argv: string[] = process.argv): ParsedArgs {
 		dryRun?: boolean;
 		test?: boolean;
 		lint?: boolean;
+		changelogCheck?: boolean;
 		publish?: string | boolean;
 	}>();
 	return {
@@ -83,6 +89,7 @@ export function parseArgs(argv: string[] = process.argv): ParsedArgs {
 		dryRun: opts.dryRun === true,
 		test: opts.test !== false,
 		lint: opts.lint !== false,
+		changelogCheck: opts.changelogCheck !== false,
 		noPublish: parseNoPublish(opts.publish),
 	};
 }

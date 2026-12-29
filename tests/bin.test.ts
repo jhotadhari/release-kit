@@ -72,7 +72,7 @@ function createConsumer(packageType: 'module' | undefined): string {
 		path.join(dir, 'CHANGELOG.md'),
 		'# Changelog\n\n## [Unreleased]\n\n### Added\n\n- Something new\n'
 	);
-	writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
+	writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n.release-kit-state.json\n');
 
 	// Resolve the package the way a consumer install does.
 	mkdirSync(path.join(dir, 'node_modules/@jhotadhari'), { recursive: true });
@@ -81,6 +81,12 @@ function createConsumer(packageType: 'module' | undefined): string {
 	git(dir, 'init', '-q', '-b', 'release/0.0.2');
 	git(dir, 'add', '-A');
 	git(dir, 'commit', '-q', '-m', 'init');
+
+	const remote = mkdtempSync(path.join(tmpdir(), 'release-kit-bin-remote-'));
+	tmpDirs.push(remote);
+	git(remote, 'init', '-q', '--bare');
+	git(dir, 'remote', 'add', 'origin', remote);
+	git(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/main', 'HEAD:refs/heads/development');
 
 	return dir;
 }

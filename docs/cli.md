@@ -17,6 +17,7 @@ npx release-kit <version> [options]
 | `--dry-run` | `false` | Run all pre-flight validations but skip mutations. Use before a real release to check everything passes. |
 | `--no-test` | `false` | Skip the test preflight check. |
 | `--no-lint` | `false` | Skip the lint preflight check. |
+| `--no-changelog-check` | `false` | Allow new entries in the changelog sections of versions that are already released (see [workflow.md](./workflow.md)). |
 | `--no-publish [targets]` | — | Skip publish steps. Use alone to skip all (`--no-publish`), or specify targets: `github`, `npm`, or both comma-separated (`--no-publish github,npm`). |
 
 ## Environment variables
@@ -62,5 +63,6 @@ If the pipeline fails mid-way (e.g., network error during npm publish), re-run t
 same command — release-kit detects `.release-kit-state.json` and resumes from the
 last completed step.
 
-The state file is automatically cleaned up after a successful release. If the state
-file is stale (wrong version or branch), it is ignored and the pipeline starts fresh.
+The state file is automatically cleaned up after a successful release. If it belongs
+to another version, release-kit stops. Details:
+[workflow.md](./workflow.md#resuming-after-a-failure).

@@ -32,14 +32,14 @@ describe('loadState', () => {
 	it('loads a valid state file', () => {
 		const state: PipelineState = {
 			version: '0.0.3',
-			completedStep: 'merge_main',
+			completedStep: 'push',
 			releaseBranch: 'release/0.0.3',
 		};
 		saveState(tmpDir, state);
 		const loaded = loadState(tmpDir);
 		assert.ok(loaded);
 		assert.equal(loaded!.version, '0.0.3');
-		assert.equal(loaded!.completedStep, 'merge_main');
+		assert.equal(loaded!.completedStep, 'push');
 		assert.equal(loaded!.releaseBranch, 'release/0.0.3');
 	});
 
@@ -60,19 +60,19 @@ describe('loadState', () => {
 		assert.equal(loaded!.noLint, false);
 	});
 
-	it('migrates legacy numeric completedStep to string key', () => {
-		writeFileSync(
-			join(tmpDir, '.release-kit-state.json'),
-			JSON.stringify({
-				version: '0.0.4',
-				completedStep: 8,
-				releaseBranch: 'release/0.0.4',
-			}),
-			'utf-8'
-		);
-		const loaded = loadState(tmpDir);
-		assert.ok(loaded);
-		assert.equal(loaded!.completedStep, 'github_release');
+	it('stops at a file of release-kit before 0.1.0, whatever its step', () => {
+		for (const completedStep of ['bump', 'npm_publish', 'merge_main', 8]) {
+			writeFileSync(
+				join(tmpDir, '.release-kit-state.json'),
+				JSON.stringify({
+					version: '0.0.4',
+					completedStep,
+					releaseBranch: 'release/0.0.4',
+				}),
+				'utf-8'
+			);
+			assert.throws(() => loadState(tmpDir), /another version of release-kit/);
+		}
 	});
 
 	it('returns null for invalid JSON', () => {
@@ -88,6 +88,7 @@ describe('loadState', () => {
 		writeFileSync(
 			join(tmpDir, '.release-kit-state.json'),
 			JSON.stringify({
+				format: 2,
 				completedStep: 'bump',
 				releaseBranch: 'release/x',
 			}),
@@ -108,41 +109,39 @@ describe('loadState', () => {
 
 describe('isCompleted', () => {
 	it('returns true when step is at or before completed step', () => {
-		assert.equal(isCompleted('merge_main', 'bump'), true);
-		assert.equal(isCompleted('merge_main', 'changelog'), true);
-		assert.equal(isCompleted('merge_main', 'commit'), true);
-		assert.equal(isCompleted('merge_main', 'merge_main'), true);
+		assert.equal(isCompleted('push', 'bump'), true);
+		assert.equal(isCompleted('push', 'changelog'), true);
+		assert.equal(isCompleted('push', 'commit'), true);
+		assert.equal(isCompleted('push', 'push'), true);
 	});
 
 	it('returns false when step is after completed step', () => {
-		assert.equal(isCompleted('merge_main', 'github_release'), false);
-		assert.equal(isCompleted('merge_main', 'npm_publish'), false);
-		assert.equal(isCompleted('merge_main', 'unreleased'), false);
+		assert.equal(isCompleted('push', 'github_release'), false);
+		assert.equal(isCompleted('push', 'npm_publish'), false);
+		assert.equal(isCompleted('commit', 'push'), false);
 	});
 });
 
 describe('nextStep', () => {
 	it('returns the next step', () => {
 		assert.equal(nextStep('bump'), 'changelog');
-		assert.equal(nextStep('merge_main'), 'github_release');
+		assert.equal(nextStep('push'), 'github_release');
 	});
 
 	it('returns null for the last step', () => {
-		assert.equal(nextStep('unreleased'), null);
+		assert.equal(nextStep('npm_publish'), null);
 	});
 });
 
 describe('STEP_ORDER', () => {
-	it('has 8 steps in correct order', () => {
+	it('has 6 steps in correct order', () => {
 		assert.deepEqual(STEP_ORDER, [
 			'bump',
 			'changelog',
 			'commit',
-			'merge_main',
+			'push',
 			'github_release',
 			'npm_publish',
-			'merge_development',
-			'unreleased',
 		]);
 	});
 });

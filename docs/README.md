@@ -45,11 +45,11 @@ release-kit automates a full release pipeline in a single command:
 2. **Bumps** version strings in configured files (JSON, Gradle)
 3. **Releases** the changelog — dates and renames `[Unreleased]` to the new version
 4. **Commits** the changes on the release branch
-5. **Merges** to `main` (no-fast-forward), tags, and pushes
-6. **Creates** a GitHub Release from the changelog section
-7. **Publishes** to npm (optional, with auto-detected dist-tag for prereleases)
-8. **Merges** back to `development`
-9. **Re-adds** a fresh `[Unreleased]` section to the changelog
+5. **Merges** to `main` and `development` (no-fast-forward), with a fresh `[Unreleased]` section on `development`
+6. **Builds** for npm (optional), on the commit that gets the tag
+7. **Pushes** `main`, `development` and the tag together, all or nothing
+8. **Creates** a GitHub Release from the changelog section
+9. **Publishes** to npm from the tag (optional, with auto-detected dist-tag for prereleases)
 
 Run with `--dry-run` to validate without making any changes.
 

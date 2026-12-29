@@ -5,6 +5,54 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.0] - 2026-12-29
+
+### Added
+
+- Before a release, changelog sections of released versions are compared with
+  the changelog at their tag. Entries that came in after the release stop it,
+  `--no-changelog-check` allows them.
+- Commits on `development` that are not part of the release are listed, in the
+  dry run, too.
+
+### Changed
+
+- `main`, `development` and the tag are pushed together, all or nothing, before
+  the GitHub release and `npm publish`. A stop before that leaves GitHub and the
+  local branches as they were. The merge into `development` was the last step
+  before.
+- The npm build runs before the push, so a failed build publishes nothing. The
+  package is built again and published from the released commit.
+- Local `main` and `development` are updated when they are behind origin. With
+  unpushed commits on them the release stops.
+- The new `[Unreleased]` section is part of the merge into `development`, not a
+  commit of its own.
+- release-kit stops at a state file of release-kit before 0.1.0, or of another
+  version of the project. Finish such a release first.
+- `.release-kit-state.json` must be ignored by Git.
+- Commits that are only on `main` are listed.
+
+### Fixed
+
+- A merge into `development` during a release no longer breaks it halfway. If it
+  happens during the push, release-kit merges again and retries.
+- Changelog entries merged into `development` during a release go to the new
+  `[Unreleased]` section. They ended up under the version just released.
+- An outdated local `main` no longer leads to a public tag without `main`.
+- Running release-kit again on another branch no longer deletes the progress.
+- A local tag left behind by a failed release is no longer published instead of
+  the release.
+- Before the push, the release commit is checked for the new version. A resumed
+  release could be tagged without the version bump.
+- After an error in the version bump, the changelog or the release commit, the
+  files are restored, so the command can be run again.
+- Files that typecheck, lint or tests leave behind stop the release. They were
+  committed with it.
+- A release commit that a Git hook refuses without a message is an error.
+- `--no-publish` also counts when it is given on resume.
+- A version that npm accepted although the connection failed no longer blocks the
+  rest of the release.
+
 ## [0.0.12] - 2026-12-23
 
 ### Fixed
@@ -122,6 +170,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Comprehensive documentation
 - Unit test suite
 
+[0.1.0]: https://github.com/jhotadhari/release-kit/compare/v0.0.12...v0.1.0
 [0.0.12]: https://github.com/jhotadhari/release-kit/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/jhotadhari/release-kit/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/jhotadhari/release-kit/compare/v0.0.9...v0.0.10

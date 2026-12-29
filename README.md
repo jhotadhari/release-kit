@@ -42,11 +42,11 @@ npx release-kit 1.2.0
 2. **Bumps** — version strings in configured files (JSON, Gradle)
 3. **Changelogs** — dates and renames `[Unreleased]` → new version
 4. **Commits** — on the release branch
-5. **Merges** — into `main` (no-ff), tags, pushes
-6. **GitHub Release** — from the changelog section
-7. **npm publish** — with auto-detected dist-tag for prereleases
-8. **Merges back** — into `development`
-9. **Re-adds** — fresh `[Unreleased]` section
+5. **Merges** — into `main` and `development` (no-ff), with a fresh `[Unreleased]` section
+6. **Builds** — for npm (optional), on the commit that gets the tag
+7. **Pushes** — `main`, `development` and the tag together, all or nothing
+8. **GitHub Release** — from the changelog section
+9. **npm publish** — from the tag, with auto-detected dist-tag for prereleases
 
 Run with `--dry-run` to validate without mutating.
 

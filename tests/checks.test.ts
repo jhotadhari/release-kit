@@ -6,9 +6,8 @@ import { join } from 'node:path';
 import { checkChangelogHasUnreleased, checkChangelogSections, validateNoSkippedVersions } from '../src/checks';
 
 let tmpDir: string;
-const originalExit = process.exit;
 
-// Suppress console output from fatalError during tests
+// Suppress console output during tests
 const originalError = console.error;
 console.error = () => {};
 process.on('exit', () => {
@@ -21,20 +20,14 @@ function createFile(name: string, content: string): string {
 	return path;
 }
 
-function mockExit(exitCode?: number): never {
-	throw new Error(`process.exit(${exitCode})`);
-}
-
 describe('checkChangelogHasUnreleased', () => {
 	before(() => {
 		tmpDir = join(tmpdir(), `release-kit-check-test-${Date.now()}`);
 		mkdirSync(tmpDir);
-		process.exit = mockExit as typeof process.exit;
 	});
 
 	after(() => {
 		rmSync(tmpDir, { recursive: true, force: true });
-		process.exit = originalExit;
 	});
 
 	it('passes when [Unreleased] section is present', () => {
@@ -77,7 +70,7 @@ describe('checkChangelogHasUnreleased', () => {
 			() => {
 				checkChangelogHasUnreleased(path);
 			},
-			{ message: /process.exit/ },
+			{ name: 'ReleaseStop' },
 		);
 	});
 });
@@ -86,12 +79,10 @@ describe('checkChangelogSections', () => {
 	before(() => {
 		tmpDir = join(tmpdir(), `release-kit-section-test-${Date.now()}`);
 		mkdirSync(tmpDir);
-		process.exit = mockExit as typeof process.exit;
 	});
 
 	after(() => {
 		rmSync(tmpDir, { recursive: true, force: true });
-		process.exit = originalExit;
 	});
 
 	it('passes for standard sections', () => {
@@ -119,7 +110,7 @@ describe('checkChangelogSections', () => {
 			() => {
 				checkChangelogSections(path);
 			},
-			{ message: /process.exit/ },
+			{ name: 'ReleaseStop' },
 		);
 	});
 
@@ -134,11 +125,9 @@ describe('checkChangelogSections', () => {
 
 describe('validateNoSkippedVersions', () => {
 	before(() => {
-		process.exit = mockExit as typeof process.exit;
 	});
 
 	after(() => {
-		process.exit = originalExit;
 	});
 
 	it('allows a patch bump', () => {
@@ -179,7 +168,7 @@ describe('validateNoSkippedVersions', () => {
 			() => {
 				validateNoSkippedVersions('0.4.0', '5.0.0-beta.1');
 			},
-			{ message: /process.exit/ },
+			{ name: 'ReleaseStop' },
 		);
 	});
 
@@ -188,7 +177,7 @@ describe('validateNoSkippedVersions', () => {
 			() => {
 				validateNoSkippedVersions('0.4.0', '0.4.2');
 			},
-			{ message: /process.exit/ },
+			{ name: 'ReleaseStop' },
 		);
 	});
 
@@ -197,7 +186,7 @@ describe('validateNoSkippedVersions', () => {
 			() => {
 				validateNoSkippedVersions('0.4.0', '0.6.0');
 			},
-			{ message: /process.exit/ },
+			{ name: 'ReleaseStop' },
 		);
 	});
 
@@ -206,7 +195,7 @@ describe('validateNoSkippedVersions', () => {
 			() => {
 				validateNoSkippedVersions('1.0.0', '3.0.0');
 			},
-			{ message: /process.exit/ },
+			{ name: 'ReleaseStop' },
 		);
 	});
 
@@ -215,7 +204,7 @@ describe('validateNoSkippedVersions', () => {
 			() => {
 				validateNoSkippedVersions('0.5.0', '0.5.0');
 			},
-			{ message: /process.exit/ },
+			{ name: 'ReleaseStop' },
 		);
 	});
 });
