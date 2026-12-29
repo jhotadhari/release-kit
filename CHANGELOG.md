@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Before a release, changelog sections of released versions are compared with
+  the changelog at their tag. Entries that came in after the release stop it,
+  `--no-changelog-check` allows them.
+- Commits on `development` that are not part of the release are listed, in the
+  dry run, too.
+
+### Changed
+
+- `main`, `development` and the tag are pushed together, all or nothing, before
+  the GitHub release and `npm publish`. A stop before that leaves GitHub and the
+  local branches as they were. The merge into `development` was the last step
+  before.
+- The npm build runs before the push, so a failed build publishes nothing. The
+  package is built and published from the tag.
+- Local `main` and `development` are updated when they are behind origin. With
+  unpushed commits on them the release stops.
+- The new `[Unreleased]` section is part of the merge into `development`, not a
+  commit of its own.
+- State files that release-kit before 0.1.0 wrote after the merge into `main`
+  are ignored. Finish such a release with the old version.
+
+### Fixed
+
+- A merge into `development` during a release no longer breaks it halfway. If it
+  happens during the push, release-kit merges again and retries.
+- Changelog entries merged into `development` during a release go to the new
+  `[Unreleased]` section. They ended up under the version just released.
+- An outdated local `main` no longer leads to a public tag without `main`.
+- Running release-kit again on another branch no longer deletes the progress.
+
 ## [0.0.12] - 2026-12-23
 
 ### Fixed

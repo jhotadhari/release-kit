@@ -1,6 +1,6 @@
 import { execSync } from 'child_process';
 import pc from 'picocolors';
-import { fatalError } from './checks';
+import { ReleaseStop } from './errors';
 import { getNpmTag } from './version';
 
 export function runBuild(command: string, root: string): void {
@@ -8,7 +8,9 @@ export function runBuild(command: string, root: string): void {
 	try {
 		execSync(command, { stdio: 'inherit', cwd: root });
 	} catch {
-		fatalError('Build failed. Fix build errors before publishing.');
+		throw new ReleaseStop(
+			'Build failed. Fix build errors before publishing.'
+		);
 	}
 	console.log(pc.green('Build completed'));
 }
@@ -33,7 +35,7 @@ export function npmPublish(
 			cwd: root,
 		});
 	} catch {
-		fatalError('npm publish failed');
+		throw new ReleaseStop('npm publish failed');
 	}
 
 	if (dryRun) {

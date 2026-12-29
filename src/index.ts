@@ -1,3 +1,4 @@
+import path from 'path';
 import pc from 'picocolors';
 import type { ParsedArgs } from './cli';
 import { parseArgs } from './cli';
@@ -12,20 +13,17 @@ import {
 	checkGitHubToken,
 	checkNpmAuth,
 	runPreflights,
-	fatalError,
 } from './checks';
+import { fatalError, ReleaseStop } from './errors';
 import { getCurrentVersionFromFile, bumpAllFiles } from './version';
-import { releaseChangelog, addUnreleasedSection } from './changelog';
+import { parseChangelog, releaseBodyOf, releaseChangelog } from './changelog';
 import {
 	createGit,
+	fileAt,
 	getCurrentBranch,
 	gitStageAllAndCommit,
-	gitMergeToMain,
-	gitTagAndPush,
-	gitMergeToDevelopment,
-	gitStageChangelogAndCommit,
-	gitPush,
 } from './git';
+import { checkLocalMerge, mergeAndPush, type LocalMerge } from './local-merge';
 import { createGitHubRelease } from './github';
 import { runBuild, npmPublish } from './npm';
 import {
@@ -36,6 +34,16 @@ import {
 	type StepKey,
 } from './state';
 import type { ReleaseConfig } from './types';
+
+/** Ends the process with the message of a `ReleaseStop`, once everything is cleaned up. */
+async function stopOnError<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (err) {
+		if (err instanceof ReleaseStop) fatalError(err.message);
+		throw err;
+	}
+}
 
 export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 	const cwd = process.cwd();
@@ -90,27 +98,16 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 				)
 			);
 			clearState(cwd);
-		} else if (existingState.releaseBranch !== releaseBranch) {
-			// After merge_main or merge_development, the branch legitimately changes.
-			// Don't clear state if we're past a merge step — the branch switch is expected.
-			const pastMergeMain = isCompleted(
-				existingState.completedStep,
-				'merge_main'
+		} else if (
+			existingState.releaseBranch !== releaseBranch &&
+			!isCompleted(existingState.completedStep, 'push')
+		) {
+			// After the push the branch no longer matters: the rest runs on the tag.
+			fatalError(
+				`The release of ${version} was started on ${existingState.releaseBranch}. ` +
+					'Check that branch out and run release-kit again, ' +
+					'or delete .release-kit-state.json to start over.'
 			);
-			if (pastMergeMain) {
-				console.log(
-					pc.blue(
-						`Resuming from step "${existingState.completedStep}" (state branch: ${existingState.releaseBranch}, current: ${releaseBranch})`
-					)
-				);
-			} else {
-				console.warn(
-					pc.yellow(
-						`State file branch (${existingState.releaseBranch}) does not match ${releaseBranch} — starting fresh.`
-					)
-				);
-				clearState(cwd);
-			}
 		} else {
 			console.log(
 				pc.blue(`Resuming from step "${existingState.completedStep}"`)
@@ -162,25 +159,28 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 			pc.yellow('Skipping [Unreleased] check (already released)')
 		);
 	}
-	if (!done('merge_main')) {
+	const merge: LocalMerge = {
+		git,
+		cwd,
+		version,
+		repo: config.repo,
+		releaseBranch: stateBranch,
+		main: config.branches!.main!,
+		development: config.branches!.development!,
+		changelogPath,
+		beforePush: () => buildForNpm(),
+	};
+	if (!done('push')) {
 		await checkBranchIsRelease(git, config.branches!.releasePrefix!);
-	} else if (!done('merge_development')) {
-		const branch = (await git.branch()).current;
-		if (branch !== config.branches!.main!) {
-			fatalError(
-				`Expected branch "${config.branches!.main!}" (already merged to main), got "${branch}"`
-			);
-		}
-		console.log(pc.yellow('Skipping release branch check (on main)'));
-	} else {
-		const branch = (await git.branch()).current;
-		if (branch !== config.branches!.development!) {
-			fatalError(
-				`Expected branch "${config.branches!.development!}" (already merged back), got "${branch}"`
-			);
-		}
-		console.log(
-			pc.yellow('Skipping release branch check (on development)')
+		await stopOnError(() =>
+			checkLocalMerge(merge, {
+				started: done('changelog'),
+				changelogCheck: args.changelogCheck,
+			})
+		);
+	} else if (!(await git.status()).isClean()) {
+		fatalError(
+			'Uncommitted changes. Commit or stash them: the rest of the release runs on the released commit.'
 		);
 	}
 	if (shouldPublish('github') && !done('github_release')) {
@@ -189,10 +189,15 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 	if (shouldPublish('npm') && !done('npm_publish')) {
 		checkNpmAuth();
 	}
-	// Re-apply saved flags on resume
-	const preflightTest = state?.noTest ? false : args.test;
-	const preflightLint = state?.noLint ? false : args.lint;
-	runPreflights(config, cwd, { test: preflightTest, lint: preflightLint });
+	if (!done('push')) {
+		// Re-apply saved flags on resume
+		const preflightTest = state?.noTest ? false : args.test;
+		const preflightLint = state?.noLint ? false : args.lint;
+		runPreflights(config, cwd, {
+			test: preflightTest,
+			lint: preflightLint,
+		});
+	}
 
 	// 3. Dry-run: stop here, before any mutations
 	if (dryRun) {
@@ -221,92 +226,117 @@ export const release = async (userConfig: ReleaseConfig): Promise<void> => {
 			noLint: state?.noLint ?? (args.lint ? undefined : true),
 		});
 
+	/** Runs a step unless an earlier run completed it. New steps: add the key to `STEP_ORDER`, too. */
+	const step = async (
+		key: StepKey,
+		run: () => void | Promise<void>
+	): Promise<void> => {
+		if (done(key)) return;
+		await run();
+		save(key);
+	};
+
+	let built = false;
+	function buildForNpm(): void {
+		const npmConfig = config.publish?.npm;
+		const buildCommand =
+			typeof npmConfig === 'object' && npmConfig.buildCommand;
+		if (built || !buildCommand || !shouldPublish('npm')) return;
+		runBuild(buildCommand, cwd);
+		built = true;
+	}
+
 	// 4. Bump version in all configured files
-	if (!done('bump')) {
+	await step('bump', () => {
 		const currentVersion = getCurrentVersionFromFile(versionFilePath);
 		bumpAllFiles(config, currentVersion, version);
-		save('bump');
-	}
+	});
 
 	// 5. Release changelog
-	if (!done('changelog')) {
-		if (config.changelog !== undefined) {
-			releaseChangelog(version, changelogPath, config.repo);
-		}
-		save('changelog');
-	}
+	await step('changelog', () =>
+		releaseChangelog(version, changelogPath, config.repo)
+	);
 
 	// 6. Stage & commit on release branch
-	if (!done('commit')) {
-		await gitStageAllAndCommit(git, `chore: release v${version}`);
-		save('commit');
-	}
+	await step('commit', () =>
+		gitStageAllAndCommit(git, `chore: release v${version}`)
+	);
 
-	// 7. Merge to main, tag, push
-	if (!done('merge_main')) {
-		await gitMergeToMain(git, stateBranch, config.branches!.main!);
-		await gitTagAndPush(git, version);
-		save('merge_main');
-	}
+	// 7. Merge into main and development, build for npm, push both and the tag at once
+	await step('push', async () => {
+		await stopOnError(() => mergeAndPush(merge));
+	});
 
-	// 8. GitHub release
-	if (!done('github_release')) {
-		if (shouldPublish('github')) {
+	// From here on the release is public. Everything below uses the released
+	// commit, never development, which may already have newer work.
+	const tag = `v${version}`;
+	try {
+		await git.raw([
+			'checkout',
+			'--quiet',
+			'--detach',
+			`refs/tags/${tag}`,
+		]);
+
+		// 8. GitHub release
+		await step('github_release', async () => {
+			if (!shouldPublish('github')) {
+				console.log(pc.yellow('Skipping GitHub release'));
+				return;
+			}
+			const changelogFile = path
+				.relative(cwd, changelogPath)
+				.split(path.sep)
+				.join('/');
+			const changelog = await fileAt(
+				git,
+				`refs/tags/${tag}`,
+				changelogFile
+			);
 			const githubConfig = config.publish?.github;
-			const githubOptions =
-				typeof githubConfig === 'object' ? githubConfig : undefined;
 			await createGitHubRelease(
 				version,
 				config.repo,
-				changelogPath,
-				githubOptions
+				releaseBodyOf(version, parseChangelog(changelog ?? '')),
+				typeof githubConfig === 'object' ? githubConfig : undefined
 			);
-		} else {
-			console.log(pc.yellow('Skipping GitHub release'));
-		}
-		save('github_release');
-	}
+		});
 
-	// 9. Build and npm publish
-	if (!done('npm_publish')) {
-		const npmConfig = config.publish?.npm;
-		if (shouldPublish('npm')) {
-			const buildCommand =
-				typeof npmConfig === 'object'
-					? (npmConfig.buildCommand ?? false)
-					: false;
-			if (buildCommand) {
-				runBuild(buildCommand, cwd);
+		// 9. npm publish. On resume the build is repeated here: the files of the
+		// first one may be gone, or come from another branch by now.
+		await step('npm_publish', () => {
+			if (shouldPublish('npm')) {
+				buildForNpm();
+				npmPublish(version, false, cwd);
+			} else if (effectiveNoPublish.includes('npm')) {
+				console.log(pc.yellow('Skipping npm publish'));
 			}
-			npmPublish(version, false, cwd);
-		} else if (effectiveNoPublish.includes('npm')) {
-			console.log(pc.yellow('Skipping npm publish'));
-		}
-		save('npm_publish');
-	}
-
-	// 10. Merge to development
-	if (!done('merge_development')) {
-		await gitMergeToDevelopment(
-			git,
-			stateBranch,
-			config.branches!.development!
+		});
+	} catch (err) {
+		console.error(
+			pc.yellow(
+				`${tag} is on GitHub, but the release is not finished. Fix the problem and run the same command again.`
+			)
 		);
-		save('merge_development');
+		await goToDevelopment();
+		fatalError(err instanceof Error ? err.message : String(err));
 	}
+	await goToDevelopment();
 
-	// 11. Re-add [Unreleased] section, commit, push
-	if (!done('unreleased')) {
-		if (config.changelog !== undefined) {
-			addUnreleasedSection(changelogPath, config.repo);
-			await gitStageChangelogAndCommit(
-				git,
-				changelogPath,
-				'chore: add [Unreleased] section to CHANGELOG.md'
+	async function goToDevelopment(): Promise<void> {
+		try {
+			await git.raw([
+				'checkout',
+				'--quiet',
+				merge.development,
+			]);
+		} catch (err) {
+			console.warn(
+				pc.yellow(
+					`Could not check out ${merge.development}: ${err instanceof Error ? err.message : String(err)}`
+				)
 			);
-			await gitPush(git);
 		}
-		save('unreleased');
 	}
 
 	clearState(cwd);

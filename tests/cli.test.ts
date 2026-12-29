@@ -12,6 +12,7 @@ describe('parseArgs', () => {
 			dryRun: false,
 			test: true,
 			lint: true,
+			changelogCheck: true,
 			noPublish: [],
 		});
 	});

@@ -18,7 +18,7 @@ There is no build step — the package runs directly via `tsx`. The package is `
 
 **Entry point**: `bin/release-kit.js` — an ESM bootstrap that registers tsx's ESM loader, `import()`s the consumer's `release.config.ts` from `cwd`, then calls `release(config)` from `src/index.ts`.
 
-**Core orchestrator**: `src/index.ts` → `release()` runs an 11-step linear pipeline, documented inline. Each step delegates to a domain module:
+**Core orchestrator**: `src/index.ts` → `release()` runs a 9-step linear pipeline, documented inline. Each step delegates to a domain module:
 
 | Module | Responsibility |
 |---|---|
@@ -26,8 +26,9 @@ There is no build step — the package runs directly via `tsx`. The package is `
 | `src/config.ts` | Merges consumer config with defaults (branch names, bump file paths, preflight commands, publish targets) and resolves relative paths to absolute |
 | `src/checks.ts` | Pre-flight validations: version > current, clean git tree, `[Unreleased]` in changelog, branch name matches `releasePrefix`, runs typecheck/lint/test |
 | `src/version.ts` | Bumps versions in JSON files (key-based) and Gradle files (`versionName` + computed `versionCode`). Also derives npm dist-tags from semver prerelease labels |
-| `src/changelog.ts` | Wraps `keep-a-changelog` — parses, releases `[Unreleased]` → dated version, re-adds a blank `[Unreleased]`, and extracts a release's body for GitHub |
-| `src/git.ts` | All git mutations via `simple-git`: stage + commit, `--no-ff` merges to main and development, tag + push |
+| `src/changelog.ts` | Wraps `keep-a-changelog` — parses, releases `[Unreleased]` → dated version, builds the changelog of `development` after a release (Git must not merge that file, see `mergeChangelogs`), finds entries under the wrong version, and extracts a release's body for GitHub |
+| `src/git.ts` | Small Git helpers via `simple-git`: commit, resolve refs, read a file at a ref |
+| `src/local-merge.ts` | Gets a release into `main` and `development` with local merges and one atomic push. Works on a detached HEAD; local branches move only after GitHub accepted the push. A pull request mode would be a second module next to it |
 | `src/github.ts` | Creates or updates a GitHub Release via `@octokit/rest`. Parses owner/repo from the `repo` URL. Requires `GITHUB_TOKEN` env var |
 | `src/npm.ts` | Runs the build command (default `false` = skip) then `npm publish` with an auto-detected dist-tag for prereleases |
 | `src/state.ts` | Pipeline state persistence: `loadState`, `saveState`, `clearState`, `isCompleted`, `nextStep`, `STEP_ORDER`. Supports resume-on-failure via `.release-kit-state.json`. |
@@ -43,8 +44,10 @@ There is no build step — the package runs directly via `tsx`. The package is `
 4. Bump version in all configured files
 5. Release changelog section
 6. Git commit on release branch
-7. Merge to main → tag → push
-8. Create/update GitHub Release
-9. Build + npm publish (if configured)
-10. Merge to development
-11. Re-add `[Unreleased]` to changelog, commit, push
+7. Merge into main and development, npm build, atomic push of both and the tag
+8. Create/update GitHub Release (notes from the tag)
+9. npm publish from the tag (if configured)
+
+A new step is a key in `STEP_ORDER` (`src/state.ts`) and a `step('<key>', …)` call at the same place in `src/index.ts`. Before step 7 it belongs before the commit, because the push needs a clean tree.
+
+`tests/release.test.ts` runs whole releases against a local bare repository, with stubs for npm and GitHub's API.

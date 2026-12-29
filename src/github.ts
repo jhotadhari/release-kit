@@ -3,7 +3,6 @@ import path from 'path';
 import pc from 'picocolors';
 import { Octokit } from '@octokit/rest';
 import { fatalError } from './checks';
-import { extractReleaseBody } from './changelog';
 import { getGitHubReleaseFlags } from './version';
 
 interface GitHubPublishOptions {
@@ -170,7 +169,7 @@ export async function findAttachments(cwd: string): Promise<string[]> {
 export async function createGitHubRelease(
 	version: string,
 	repoUrl: string,
-	changelogPath: string,
+	body: string,
 	options?: GitHubPublishOptions
 ): Promise<void> {
 	const token = process.env.GITHUB_TOKEN;
@@ -186,7 +185,6 @@ export async function createGitHubRelease(
 	const octokit = new Octokit({ auth: token });
 	const { owner, repo } = parseRepoUrl(repoUrl);
 	const tagName = 'v' + version;
-	const body = extractReleaseBody(version, changelogPath);
 
 	const existingRelease = await findReleaseByTag(
 		octokit,

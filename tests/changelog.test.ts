@@ -7,8 +7,10 @@ import {
 	readChangelog,
 	writeChangelog,
 	releaseChangelog,
-	addUnreleasedSection,
 	extractReleaseBody,
+	lateChanges,
+	mergeChangelogs,
+	misfiledEntries,
 } from '../src/changelog';
 
 const repoUrl = 'https://github.com/owner/repo';
@@ -81,37 +83,6 @@ describe('releaseChangelog', () => {
 		const content = readFileSync(path, 'utf-8');
 		assert.ok(content.includes('[1.2.0]'));
 		assert.ok(!content.includes('[Unreleased]'));
-	});
-});
-
-describe('addUnreleasedSection', () => {
-	before(() => {
-		tmpDir = join(tmpdir(), `release-kit-test-${Date.now()}`);
-		mkdirSync(tmpDir);
-	});
-
-	after(() => {
-		rmSync(tmpDir, { recursive: true, force: true });
-	});
-
-	it('adds a new [Unreleased] section after a release', () => {
-		const path = createChangelog(
-			'# Changelog\n\n## [1.0.0] - 2024-01-15\n### Added\n- Initial release\n',
-		);
-
-		addUnreleasedSection(path, repoUrl);
-
-		const content = readFileSync(path, 'utf-8');
-		// Should have both the old release and a new Unreleased
-		assert.ok(content.includes('[1.0.0]'));
-		assert.ok(
-			content.includes('[Unreleased]'),
-			'Should have an [Unreleased] section',
-		);
-		// Unreleased should come before 1.0.0 (newer first with autoSortReleases)
-		const unreleasedIndex = content.indexOf('[Unreleased]');
-		const versionIndex = content.indexOf('[1.0.0]');
-		assert.ok(unreleasedIndex < versionIndex, '[Unreleased] should be before [1.0.0]');
 	});
 });
 
@@ -194,5 +165,114 @@ describe('writeChangelog', () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+const HEAD = '# Changelog\n\nAbout.\n\n';
+const OLD = '## [0.1.0] - 2026-01-01\n\n### Added\n\n- Start.\n';
+
+describe('mergeChangelogs', () => {
+	const base = `${HEAD}## [Unreleased]\n\n### Added\n\n- First.\n\n${OLD}`;
+	const release = `${HEAD}## [0.2.0] - 2026-02-01\n\n### Added\n\n- First.\n\n${OLD}`;
+	const merge = (development: string, other: Partial<{ release: string }> = {}) => {
+		const merged = mergeChangelogs('0.2.0', {
+			base,
+			development,
+			release: other.release ?? release,
+		});
+		merged.url = repoUrl;
+		return merged.toString();
+	};
+
+	it('adds an empty [Unreleased] when nothing else was merged', () => {
+		const text = merge(base);
+		assert.match(text, /## \[Unreleased\]\n\n## \[0\.2\.0\]/);
+		assert.equal(text.match(/First\./g)?.length, 1);
+	});
+
+	it('files late entries under [Unreleased], below their own heading', () => {
+		const text = merge(
+			base.replace(
+				'- First.\n',
+				'- First.\n- Late,\n  on two lines.\n\n### Fixed\n\n- Late fix.\n'
+			)
+		);
+		assert.match(
+			text,
+			/## \[Unreleased\]\n### Added\n- Late,\n {2}on two lines\.\n\n### Fixed\n- Late fix\.\n\n## \[0\.2\.0\] - 2026-02-01\n### Added\n- First\.\n\n## \[0\.1\.0\]/
+		);
+	});
+
+	it('does not repeat an entry that the release has as well', () => {
+		const text = merge(base.replace('- First.\n', '- First.\n- Both.\n'), {
+			release: release.replace('- First.\n', '- First.\n- Both.\n'),
+		});
+		assert.equal(text.match(/Both\./g)?.length, 1);
+	});
+
+	it('keeps corrections of older sections from either side', () => {
+		const fixed = (text: string) => text.replace('- Start.', '- The start.');
+		assert.match(merge(fixed(base)), /The start\./);
+		assert.match(merge(base, { release: fixed(release) }), /The start\./);
+		assert.throws(
+			() =>
+				merge(fixed(base), {
+					release: release.replace('- Start.', '- Begin.'),
+				}),
+			/the section 0\.1\.0 was changed on development and on the release branch/
+		);
+	});
+
+	it('stops when development changed an entry of the release', () => {
+		const changed = base.replace('- First.', '- The first.');
+		assert.throws(() => merge(changed), /changed or removed.*\n- First\./);
+		assert.throws(() => lateChanges(base, changed), /- First\./);
+	});
+
+	it('stops at a second [Unreleased]', () => {
+		assert.throws(
+			() => merge(base.replace('## [Unreleased]', '## [Unreleased]\n\n## [Unreleased]')),
+			/more than one \[Unreleased\]/
+		);
+	});
+});
+
+describe('misfiledEntries', () => {
+	const at1 = `${HEAD}## [1.0.0] - 2026-01-01\n\n### Added\n\n- Topics (44 ready).\n- Second,\n  long.\n`;
+	const current = (one: string, two = '- Other.\n') =>
+		`${HEAD}## [1.1.0] - 2026-02-01\n\n### Added\n\n${two}\n## [1.0.0] - 2026-01-01\n\n### Added\n\n${one}\n[1.0.0]: https://example.invalid\n`;
+
+	it('accepts an unchanged section, other line breaks and rewording', () => {
+		const texts = [
+			'- Topics (44 ready).\n- Second, long.\n',
+			'- Topics (45 ready).\n- Second,\n  long.\n',
+		];
+		for (const text of texts)
+			assert.deepEqual(misfiledEntries('1.0.0', current(text), at1), []);
+	});
+
+	it('finds an entry that came in after the release', () => {
+		assert.deepEqual(
+			misfiledEntries(
+				'1.0.0',
+				current('- Topics (44 ready).\n- Second,\n  long.\n- New.\n'),
+				at1
+			),
+			['New.']
+		);
+	});
+
+	it('accepts moving a misfiled entry to the version that contains it', () => {
+		const at11 = current('- Topics (44 ready).\n- Second,\n  long.\n- New.\n');
+		const repaired = current(
+			'- Topics (44 ready).\n- Second,\n  long.\n',
+			'- Other.\n- New.\n'
+		);
+		assert.deepEqual(misfiledEntries('1.1.0', repaired, at11), []);
+		assert.deepEqual(misfiledEntries('1.0.0', repaired, at1), []);
+	});
+
+	it('ignores a version its tag has no section for', () => {
+		assert.deepEqual(misfiledEntries('0.9.0', current('- X.\n'), at1), []);
 	});
 });

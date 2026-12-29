@@ -1,3 +1,5 @@
+import { existsSync } from 'fs';
+import path from 'path';
 import pc from 'picocolors';
 import simpleGit from 'simple-git';
 import type { SimpleGit } from 'simple-git';
@@ -19,62 +21,62 @@ export async function gitStageAllAndCommit(
 	console.log(pc.green(`Committed: ${message}`));
 }
 
-export async function gitMergeToMain(
+/** The commit a ref points to, `null` if it doesn't exist. */
+export async function commitOf(
 	git: SimpleGit,
-	releaseBranch: string,
-	mainBranch: string
-): Promise<void> {
-	console.log(pc.blue(`Checking out ${mainBranch}…`));
-	await git.checkout(mainBranch);
-	console.log(pc.blue(`Merging ${releaseBranch} into ${mainBranch}…`));
-	await git.merge([
-		releaseBranch,
-		'--no-ff',
-		'--commit',
-		'--no-edit',
+	ref: string
+): Promise<string | null> {
+	try {
+		return (
+			(
+				await git.raw([
+					'rev-parse',
+					'--verify',
+					'--quiet',
+					`${ref}^{commit}`,
+				])
+			).trim() || null
+		);
+	} catch {
+		return null;
+	}
+}
+
+/** Subjects of the commits in `to` that are not in `from`, newest first, without merge commits. */
+export async function commitsBetween(
+	git: SimpleGit,
+	from: string,
+	to: string
+): Promise<string[]> {
+	const log = await git.raw([
+		'log',
+		'--no-merges',
+		'--format=%h %s',
+		`${from}..${to}`,
 	]);
-	console.log(pc.green(`Merged ${releaseBranch} into ${mainBranch}`));
+	return log.split('\n').filter(Boolean);
 }
 
-export async function gitTagAndPush(
+/** A file (path relative to the project) as it is in `ref`, `null` if it isn't there. */
+export async function fileAt(
 	git: SimpleGit,
-	version: string
-): Promise<void> {
-	const tagName = `v${version}`;
-	await git.addTag(tagName);
-	await git.push(['origin', tagName]);
-	await git.push();
-	console.log(pc.green(`Pushed tag ${tagName}`));
+	ref: string,
+	relativePath: string
+): Promise<string | null> {
+	try {
+		return await git.raw(['show', `${ref}:./${relativePath}`]);
+	} catch {
+		return null;
+	}
 }
 
-export async function gitMergeToDevelopment(
-	git: SimpleGit,
-	releaseBranch: string,
-	developmentBranch: string
-): Promise<void> {
-	console.log(pc.blue(`Checking out ${developmentBranch}…`));
-	await git.checkout(developmentBranch);
-	console.log(pc.blue(`Merging ${releaseBranch} into ${developmentBranch}…`));
-	await git.merge([
-		releaseBranch,
-		'--no-ff',
-		'--commit',
-		'--no-edit',
-	]);
-	console.log(pc.green(`Merged ${releaseBranch} into ${developmentBranch}`));
-}
-
-export async function gitStageChangelogAndCommit(
-	git: SimpleGit,
-	changelogPath: string,
-	message: string
-): Promise<void> {
-	await git.add(changelogPath);
-	await git.commit(message);
-	console.log(pc.green(`Committed: ${message}`));
-}
-
-export async function gitPush(git: SimpleGit): Promise<void> {
-	await git.push();
-	console.log(pc.green('Pushed to origin'));
+export async function isMerging(git: SimpleGit, cwd: string): Promise<boolean> {
+	const file = (
+		await git.raw([
+			'rev-parse',
+			'--git-path',
+			'MERGE_HEAD',
+		])
+	).trim();
+	return existsSync(path.resolve(cwd, file));
 }

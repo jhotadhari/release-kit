@@ -82,6 +82,12 @@ function createConsumer(packageType: 'module' | undefined): string {
 	git(dir, 'add', '-A');
 	git(dir, 'commit', '-q', '-m', 'init');
 
+	const remote = mkdtempSync(path.join(tmpdir(), 'release-kit-bin-remote-'));
+	tmpDirs.push(remote);
+	git(remote, 'init', '-q', '--bare');
+	git(dir, 'remote', 'add', 'origin', remote);
+	git(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/main', 'HEAD:refs/heads/development');
+
 	return dir;
 }
 

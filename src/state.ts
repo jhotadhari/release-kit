@@ -9,16 +9,14 @@ import path from 'path';
 import pc from 'picocolors';
 
 /** Ordered list of pipeline steps. Order matters — resume compares by index.
- *  Must match the execution order of step bodies in src/index.ts. */
+ *  Must match the execution order of the steps in src/index.ts. */
 export const STEP_ORDER = [
 	'bump',
 	'changelog',
 	'commit',
-	'merge_main',
+	'push',
 	'github_release',
 	'npm_publish',
-	'merge_development',
-	'unreleased',
 ] as const;
 
 export type StepKey = (typeof STEP_ORDER)[number];
@@ -55,12 +53,6 @@ export function nextStep(step: StepKey): StepKey | null {
 	return STEP_ORDER[idx + 1]!;
 }
 
-// Legacy numeric-to-string-key migration (0.0.4 format).
-// Derived from STEP_ORDER so it stays in sync automatically.
-const LEGACY_MAP: Record<number, StepKey> = Object.fromEntries(
-	STEP_ORDER.map((key, i) => [i + 4, key])
-) as Record<number, StepKey>;
-
 export function loadState(cwd: string): PipelineState | null {
 	const statePath = path.join(cwd, STATE_FILE);
 	if (!existsSync(statePath)) return null;
@@ -93,25 +85,11 @@ export function loadState(cwd: string): PipelineState | null {
 			return null;
 		}
 
-		// Migrate legacy numeric step (0.0.4 format) to string key
-		if (typeof state.completedStep === 'number') {
-			const migrated = LEGACY_MAP[state.completedStep];
-			if (migrated) {
-				state.completedStep = migrated;
-			} else {
-				console.warn(
-					pc.yellow(
-						`Invalid ${STATE_FILE}: legacy numeric step ${state.completedStep} cannot be migrated — ignoring`
-					)
-				);
-				return null;
-			}
-		}
-
 		if (!STEP_ORDER.includes(state.completedStep)) {
 			console.warn(
 				pc.yellow(
-					`Invalid ${STATE_FILE}: unknown step "${state.completedStep}" — ignoring`
+					`Invalid ${STATE_FILE}: unknown step "${state.completedStep}" — ignoring. ` +
+						'If release-kit before 0.1.0 wrote it, finish that release with the old version.'
 				)
 			);
 			return null;
