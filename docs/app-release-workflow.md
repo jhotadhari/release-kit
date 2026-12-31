@@ -130,6 +130,20 @@ jobs:
             ./artifacts/your-app_${{ steps.vars.outputs.tag }}.aab
 ```
 
+### Deleting old files
+
+To delete the files of outdated releases after each release, set
+[`pruneAssets`](./configuration.md#pruneassets) and add this as the last step. It
+runs only when the files of the new release were uploaded. Leave out `--delete`
+until you have checked the list, which is shown in the summary of the run.
+
+```yaml
+      - name: Delete files of outdated releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: yarn release-kit prune-assets # --delete
+```
+
 ### Required repository secrets
 
 | Secret | Purpose |

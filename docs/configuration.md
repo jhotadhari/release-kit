@@ -28,6 +28,10 @@ interface ReleaseConfig {
         lint?: string | false;                // default: 'yarn lint'
         test?: string | false;                // default: 'yarn test'
     };
+    pruneAssets?: {                           // only for `release-kit prune-assets`
+        types: AssetType[];
+        keep?: KeepRules;
+    };
 }
 ```
 
@@ -54,6 +58,45 @@ interface VersionCodeConfig {
     };
     preReleaseOffsets?: Record<string, number>;
 }
+```
+
+## `pruneAssets`
+
+Which files of old GitHub releases `release-kit prune-assets` may delete, and which
+versions keep them. A release itself never deletes anything.
+
+```ts
+interface AssetType {
+    name: string;                             // for messages
+    match: RegExp;                            // file names; the first type that matches counts
+    keep?: KeepRules;                         // overrides pruneAssets.keep for this type
+}
+
+interface KeepRules {
+    newest?: number;                          // default: 2, at least 1; pre-releases included
+    minors?: number;                          // default: 3; last patch of the newest minor versions
+    previousMajor?: boolean;                  // default: true; last version of the major before
+    days?: number;                            // default: 14; everything younger
+}
+```
+
+A file is kept when one of the rules applies. Each type is judged on its own, among
+the releases that have such a file: when a build is missing in a release, the older
+file stays. Files that match no type, drafts and tags that are not `v<version>` are
+never touched.
+
+```ts
+pruneAssets: {
+    types: [
+        { name: 'apk', match: /\.apk$/ },
+        // Only the newest one
+        {
+            name: 'aab',
+            match: /\.aab$/,
+            keep: { newest: 1, minors: 0, previousMajor: false, days: 0 },
+        },
+    ],
+},
 ```
 
 ## Defaults

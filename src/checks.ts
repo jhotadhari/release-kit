@@ -99,7 +99,7 @@ export async function checkCleanWorkingTree(
 export function checkGitHubToken(): void {
 	if (!process.env.GITHUB_TOKEN) {
 		fatalError(
-			'GITHUB_TOKEN environment variable is required to create a GitHub release. ' +
+			'GITHUB_TOKEN environment variable is required for GitHub releases. ' +
 				'Run `export GITHUB_TOKEN=$(gh auth token)` or generate one at ' +
 				'https://github.com/settings/tokens (scope: repo).'
 		);

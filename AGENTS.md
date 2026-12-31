@@ -30,6 +30,7 @@ There is no build step — the package runs directly via `tsx`. The package is `
 | `src/git.ts` | Small Git helpers via `simple-git`: commit, resolve refs, read a file at a ref |
 | `src/local-merge.ts` | Gets a release into `main` and `development` with local merges and one atomic push. Works on a detached HEAD; local branches move only after GitHub accepted the push. A pull request mode would be a second module next to it |
 | `src/github.ts` | Creates or updates a GitHub Release via `@octokit/rest`. Parses owner/repo from the `repo` URL. Requires `GITHUB_TOKEN` env var |
+| `src/prune-assets.ts` | The command `release-kit prune-assets`, separate from the pipeline: `bin/release-kit.js` chooses between the two. Deletes files of outdated GitHub releases by the rules in `pruneAssets` |
 | `src/npm.ts` | Runs the build command (default `false` = skip) then `npm publish` with an auto-detected dist-tag for prereleases |
 | `src/state.ts` | Pipeline state persistence: `loadState`, `saveState`, `clearState`, `isCompleted`, `nextStep`, `STEP_ORDER`. Supports resume-on-failure via `.release-kit-state.json`. |
 

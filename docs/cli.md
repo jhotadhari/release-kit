@@ -20,6 +20,23 @@ npx release-kit <version> [options]
 | `--no-changelog-check` | `false` | Allow new entries in the changelog sections of versions that are already released (see [workflow.md](./workflow.md)). |
 | `--no-publish [targets]` | — | Skip publish steps. Use alone to skip all (`--no-publish`), or specify targets: `github`, `npm`, or both comma-separated (`--no-publish github,npm`). |
 
+## `prune-assets`
+
+```
+npx release-kit prune-assets [--delete]
+```
+
+Deletes the files (APK, installers, …) of outdated GitHub releases. Releases, their
+notes and tags stay. Without `--delete` it only lists what it would delete. Deleted
+files can't be restored, only built again from the tag.
+
+It needs `pruneAssets` in `release.config.ts`, see
+[configuration.md](./configuration.md#pruneassets), and `GITHUB_TOKEN`. To run it
+after each release: [app-release-workflow.md](./app-release-workflow.md#deleting-old-files).
+
+To keep the files of one version for good, push a tag `keep/<its tag>`, e.g.
+`keep/v1.2.3`. A `keep/` tag without a release stops the command.
+
 ## Environment variables
 
 | Variable | Required for | Description |

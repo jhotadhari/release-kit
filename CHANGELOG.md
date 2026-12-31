@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `release-kit prune-assets` deletes the files (APK, installers, …) of outdated
+  GitHub releases. Releases, their notes and tags stay. It only lists them
+  unless `--delete` is given. Which files, and how many versions keep them, is
+  set in `pruneAssets`; a tag such as `keep/v1.2.3` protects a version.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
