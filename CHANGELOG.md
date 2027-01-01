@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
 - `release-kit prune-assets` deletes the files (APK, installers, …) of outdated
@@ -179,7 +181,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Comprehensive documentation
 - Unit test suite
 
-[Unreleased]: https://github.com/jhotadhari/release-kit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jhotadhari/release-kit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jhotadhari/release-kit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jhotadhari/release-kit/compare/v0.0.12...v0.1.0
 [0.0.12]: https://github.com/jhotadhari/release-kit/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/jhotadhari/release-kit/compare/v0.0.10...v0.0.11
