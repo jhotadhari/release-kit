@@ -435,4 +435,11 @@ async function committedBefore(
 
 // Re-export for consumers
 export { defineConfig } from './types';
-export type { ReleaseConfig, BumpFile, VersionCodeConfig } from './types';
+export { pruneAssets } from './prune-assets';
+export type {
+	AssetType,
+	BumpFile,
+	KeepRules,
+	ReleaseConfig,
+	VersionCodeConfig,
+} from './types';

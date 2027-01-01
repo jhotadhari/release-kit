@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2027-01-01
+
+### Added
+
+- `release-kit prune-assets` deletes the files (APK, installers, …) of outdated
+  GitHub releases. Releases, their notes and tags stay. It only lists them
+  unless `--delete` is given. Which files, and how many versions keep them, is
+  set in `pruneAssets`; a tag such as `keep/v1.2.3` protects a version.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
@@ -170,6 +179,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Comprehensive documentation
 - Unit test suite
 
+[0.2.0]: https://github.com/jhotadhari/release-kit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jhotadhari/release-kit/compare/v0.0.12...v0.1.0
 [0.0.12]: https://github.com/jhotadhari/release-kit/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/jhotadhari/release-kit/compare/v0.0.10...v0.0.11
