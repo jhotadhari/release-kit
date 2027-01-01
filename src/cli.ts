@@ -62,6 +62,10 @@ export function parseArgs(argv: string[] = process.argv): ParsedArgs {
 			'--no-publish [targets]',
 			'Skip publish steps: "github", "npm", or comma-separated (empty = skip all)'
 		)
+		.addHelpText(
+			'after',
+			'\nAnother command: release-kit prune-assets --help\n  Delete the files of outdated GitHub releases'
+		)
 		.allowExcessArguments(false)
 		.parse(argv);
 

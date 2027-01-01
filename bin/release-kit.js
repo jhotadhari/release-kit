@@ -30,9 +30,14 @@ try {
 	process.exit(1);
 }
 
-const { release } = await import('../src/index.ts');
+const { pruneAssets, release } = await import('../src/index.ts');
 
-release(config).catch((err) => {
+const run =
+	process.argv[2] === 'prune-assets'
+		? pruneAssets(config, process.argv.slice(3))
+		: release(config);
+
+run.catch((err) => {
 	console.error(err?.message ?? err);
 	process.exit(1);
 });
