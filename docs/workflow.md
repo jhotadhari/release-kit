@@ -75,7 +75,7 @@ Nobody has to wait for a release.
 - If `development` moves during the push, release-kit merges again and retries, up to three times. After any other
   error it stops and shows it.
 - It stops when `development` changed or reworded a changelog entry of this release, or a file conflicts. The dry
-  run finds this, too.
+  run finds this, too. For a hotfix, see below.
 - Commits that are only on `main`, such as a hotfix, become part of the release and are listed. `development` does not
   get them.
 
@@ -93,6 +93,33 @@ The `release/1.2.0` branch can be deleted after a successful release:
 ```sh
 git branch -d release/1.2.0
 ```
+
+## Hotfixes
+
+A hotfix is an urgent fix for the released version while `development` is not ready to be released. It contains the
+released version plus the fix, nothing else. If `development` is ready, make a normal release instead.
+
+1. Cut `hotfix/<name>` from an up-to-date `main` and install the packages again: `main` may use other versions than
+   `development`. release-kit has to be 0.1.0 or newer there.
+2. Fix the bug. `main` has no `[Unreleased]` section in `CHANGELOG.md`, add it above the last version:
+
+   ```md
+   ## [Unreleased]
+   ### Fixed
+   - Bug Y
+   ```
+
+3. Merge `hotfix/<name>` into `development` **first**, solve conflicts there, run the checks and push. In
+   `CHANGELOG.md`, keep the entries of both under `[Unreleased]`, each worded as on its branch.
+4. Cut `release/<next patch version>` from `hotfix/<name>` and release as usual. release-kit lists the commits of
+   `development` that are not part of the release. The entry of the fix moves to the new version, the others stay
+   under `[Unreleased]`.
+
+If step 3 was left out or is incomplete and release-kit finds a conflict, it says to merge the release branch into
+`development`. Don't merge `development` into a hotfix: that would publish unfinished work.
+
+While a pre-release is on `main` (such as `1.3.0-beta.1`), there is no hotfix for the older stable version:
+release-kit puts pre-releases on `main` too, and stops at a lower version. The fix goes into the next pre-release.
 
 ## Prereleases
 
