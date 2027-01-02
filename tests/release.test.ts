@@ -985,6 +985,27 @@ describe('a conflict where Git can or cannot tell a hotfix', () => {
 		project.assertStops(EITHER, '--dry-run');
 	});
 
+	it('still gives both ways after the branch was merged into development', () => {
+		const project = new Project();
+		project.write('code.txt', 'fixed\n');
+		project.commit(project.mine, 'fix');
+		const branch = project.git(project.mine, 'branch', '--show-current');
+		project.git(project.mine, 'checkout', '-q', 'development');
+		project.git(project.mine, 'merge', '-q', '--no-ff', '-m', 'merge the fix', branch);
+		project.git(project.mine, 'push', '-q', 'origin', 'development');
+		project.git(project.mine, 'checkout', '-q', branch);
+		project.sh(
+			project.colleaguePushes('development', 'echo unfinished > code.txt')
+		);
+		project.prePush(
+			project.colleaguePushes(
+				'development',
+				`sed -i.bak 's/"0\\.1\\.0"/"0.1.9"/' package.json && rm package.json.bak`
+			)
+		);
+		project.assertStops(/conflicts with development in:[^]*If this is a hotfix[^]*Otherwise/);
+	});
+
 	it('advises a normal release to merge development only', () => {
 		const project = new Project();
 		project.write('earlier.txt', 'x\n');

@@ -136,7 +136,9 @@ async function checkLocalTag(m: LocalMerge): Promise<void> {
  *
  * `maybe`: Git can't tell it from a normal release. Its common commit with
  * `development` is on `main`, as for a branch from `main` while `development`
- * contains `main`, or one cut from an earlier release branch.
+ * contains `main`, or one cut from an earlier release branch. Or that commit
+ * came into `development` by a merge, as when such a hotfix is merged there
+ * first.
  */
 async function hotfixOrRelease(
 	m: LocalMerge
@@ -169,7 +171,9 @@ async function hotfixOrRelease(
 			])
 		).trim();
 	const base = await mergeBase(m.releaseBranch, development);
-	return (await mergeBase(base, main)) === base ? 'maybe' : 'release';
+	return !onDevelopment.has(base) || (await mergeBase(base, main)) === base
+		? 'maybe'
+		: 'release';
 }
 
 const hotfixSteps = (m: LocalMerge): string =>
