@@ -791,7 +791,7 @@ describe('work merged into development in the meantime', () => {
 			project.colleaguePushes('development', 'echo theirs > code.txt')
 		);
 		project.assertStops(
-			/conflicts with development in:\n {2}code\.txt\nTo include origin\/development[^]*git reset --hard HEAD~1/
+			/conflicts with development in:\n {2}code\.txt\nFirst, on release[^]*git reset --hard HEAD~1[^]*\nIf this is a hotfix[^]*\nOtherwise, to include origin\/development/
 		);
 	});
 
@@ -817,7 +817,7 @@ describe('work merged into development in the meantime', () => {
 			)
 		);
 		project.assertStops(
-			/- First\.\nMerge origin\/development into release\/0\.1\.1/
+			/- First\.\nIf this is a hotfix, merge release\/0\.1\.1 into development[^]*\nOtherwise merge origin\/development into release\/0\.1\.1/
 		);
 		assert.equal(project.hasState, false);
 	});
@@ -878,7 +878,7 @@ describe('a hotfix', () => {
 	};
 
 	const ADVICE =
-		/This is a hotfix, cut from main: don't merge development into release\/0\.1\.2[^]*Merge release\/0\.1\.2 into development instead/;
+		/This is a hotfix, cut from main: don't merge development into release\/0\.1\.2[^]*Instead, merge release\/0\.1\.2 into development/;
 
 	it('that conflicts is to be merged into development first, and then works', () => {
 		const project = projectWithHotfix();
@@ -947,6 +947,56 @@ describe('a hotfix', () => {
 			/New version \(0\.1\.1\) must be higher than current version \(0\.2\.0-beta\.1\)/,
 			'--dry-run'
 		);
+	});
+});
+
+describe('a conflict where Git can or cannot tell a hotfix', () => {
+	const EITHER =
+		/If this is a hotfix, merge (release\/\S+) into development[^]*\nOtherwise merge origin\/development into \1 /;
+
+	const conflict = (project: Project) => {
+		project.write('code.txt', 'fixed\n');
+		project.commit(project.mine, 'fix');
+		project.sh(
+			project.colleaguePushes('development', 'echo unfinished > code.txt')
+		);
+	};
+
+	it('gives both ways while main is still part of development', () => {
+		const project = new Project();
+		conflict(project);
+		project.assertStops(EITHER, '--dry-run');
+		assert.doesNotMatch(project.release().output, /This is a hotfix,/);
+	});
+
+	it('gives both ways for a branch cut from an earlier release branch', () => {
+		const project = new Project();
+		project.assertSucceeds();
+		project.git(project.colleague, 'pull', '-q');
+		project.git(project.mine, 'checkout', '-q', '-b', 'release/0.1.2', 'release/0.1.1');
+		project.version = '0.1.2';
+		project.write(
+			'CHANGELOG.md',
+			project
+				.read('CHANGELOG.md')
+				.replace('## [0.1.1]', '## [Unreleased]\n\n### Fixed\n\n- Bug.\n\n## [0.1.1]')
+		);
+		conflict(project);
+		project.assertStops(EITHER, '--dry-run');
+	});
+
+	it('advises a normal release to merge development only', () => {
+		const project = new Project();
+		project.write('earlier.txt', 'x\n');
+		project.commit(project.mine, 'earlier work');
+		project.git(project.mine, 'push', '-q', 'origin', 'HEAD:development');
+		project.git(project.colleague, 'pull', '-q');
+		conflict(project);
+		project.assertStops(
+			/code\.txt\nMerge origin\/development into release\/0\.1\.1/,
+			'--dry-run'
+		);
+		assert.doesNotMatch(project.release().output, /hotfix/);
 	});
 });
 

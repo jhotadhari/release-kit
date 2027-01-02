@@ -130,11 +130,19 @@ async function checkLocalTag(m: LocalMerge): Promise<void> {
 }
 
 /**
- * Cut from `main`: the release branch came over a commit that `main` got by itself, such as a
- * release merge. A release branch from `development` does not, and merging the
- * hotfix into `development` does not change that (first parents only).
+ * Whether the release branch is a hotfix. It is one when it came over a commit
+ * that `main` got by itself, such as a release merge: merging the hotfix into
+ * `development` does not change that (first parents only).
+ *
+ * `maybe`: Git can't tell it from a normal release. Its common commit with
+ * `development` is on `main`, as for a branch from `main` while `development`
+ * contains `main`, or one cut from an earlier release branch.
  */
-async function isHotfix(m: LocalMerge): Promise<boolean> {
+async function hotfixOrRelease(
+	m: LocalMerge
+): Promise<'hotfix' | 'maybe' | 'release'> {
+	const main = `refs/remotes/origin/${m.main}`;
+	const development = `refs/remotes/origin/${m.development}`;
 	const line = async (ref: string) =>
 		(
 			await m.git.raw([
@@ -143,25 +151,46 @@ async function isHotfix(m: LocalMerge): Promise<boolean> {
 				ref,
 			])
 		).split('\n');
-	const development = new Set(
-		await line(`refs/remotes/origin/${m.development}`)
-	);
-	const main = new Set(await line(`refs/remotes/origin/${m.main}`));
-	return (await line(m.releaseBranch)).some(
-		(commit) => main.has(commit) && !development.has(commit)
-	);
+	const onDevelopment = new Set(await line(development));
+	const onMain = new Set(await line(main));
+	if (
+		(await line(m.releaseBranch)).some(
+			(commit) => onMain.has(commit) && !onDevelopment.has(commit)
+		)
+	) {
+		return 'hotfix';
+	}
+	const mergeBase = async (a: string, b: string) =>
+		(
+			await m.git.raw([
+				'merge-base',
+				a,
+				b,
+			])
+		).trim();
+	const base = await mergeBase(m.releaseBranch, development);
+	return (await mergeBase(base, main)) === base ? 'maybe' : 'release';
 }
+
+const hotfixSteps = (m: LocalMerge): string =>
+	`merge ${m.releaseBranch} into ${m.development}, solve conflicts there, keep its entries under [Unreleased] worded as on ${m.releaseBranch}, push, and run release-kit again.`;
 
 /** For a hotfix, merging `development` into it would release unfinished work. */
 const hotfixAdvice = (m: LocalMerge): string =>
 	`This is a hotfix, cut from ${m.main}: don't merge ${m.development} into ${m.releaseBranch}, that would release unfinished work. ` +
-	`Merge ${m.releaseBranch} into ${m.development} instead, solve conflicts there, keep its entries under [Unreleased] worded as on ${m.releaseBranch}, push, and run release-kit again.`;
+	`Instead, ${hotfixSteps(m)}`;
+
+const ifHotfix = (m: LocalMerge): string =>
+	`If this is a hotfix, ${hotfixSteps(m)}`;
 
 /** What to do when the release branch and `development` don't fit together. */
 async function developmentAdvice(m: LocalMerge): Promise<string> {
-	return (await isHotfix(m))
-		? hotfixAdvice(m)
-		: `Merge origin/${m.development} into ${m.releaseBranch} and run release-kit again.`;
+	const kind = await hotfixOrRelease(m);
+	if (kind === 'hotfix') return hotfixAdvice(m);
+	const merge = `merge origin/${m.development} into ${m.releaseBranch} and run release-kit again.`;
+	return kind === 'maybe'
+		? `${ifHotfix(m)}\nOtherwise ${merge}`
+		: `M${merge.slice(1)}`;
 }
 
 /** Both merges must work, apart from the changelog of development, which Git does not merge. */
@@ -324,17 +353,17 @@ async function startOver(m: LocalMerge, target: string): Promise<string> {
 	const undo = isReleaseCommit(last, m.version)
 		? 'drop the release commit (git reset --hard HEAD~1)'
 		: `undo the commit "${message}", which is not the last one any more`;
-	if (target === m.development && (await isHotfix(m))) {
-		return (
-			`First, on ${m.releaseBranch}: ${undo} and delete ${STATE_FILE}.\n` +
-			hotfixAdvice(m) +
-			`\nIf ${m.development} has the fix already, it changed what the release changes too, such as the version: take that change back there for this release.`
-		);
-	}
-	return (
-		`To include origin/${target} in this release, on ${m.releaseBranch}: ${undo}, ` +
-		`delete ${STATE_FILE}, git merge origin/${target}, and run release-kit again.`
-	);
+	const kind =
+		target === m.development ? await hotfixOrRelease(m) : 'release';
+	const drop = `First, on ${m.releaseBranch}: ${undo} and delete ${STATE_FILE}.\n`;
+	const fixed = `\nIf ${m.development} has the fix already, it changed what the release changes too, such as the version: take that change back there for this release.`;
+	if (kind === 'hotfix') return drop + hotfixAdvice(m) + fixed;
+	const include =
+		`include origin/${target} in this release, on ${m.releaseBranch}: ${undo}, ` +
+		`delete ${STATE_FILE}, git merge origin/${target}, and run release-kit again.`;
+	return kind === 'maybe'
+		? `${drop}${ifHotfix(m)}${fixed}\nOtherwise, to ${include}`
+		: `To ${include}`;
 }
 
 /** Merges the release branch into HEAD. `resolve` may settle the files it returns before the commit. */
