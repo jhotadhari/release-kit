@@ -67,6 +67,8 @@ class Project {
 	readonly colleague = path.join(this.dir, 'colleague');
 	readonly bin = path.join(this.dir, 'bin');
 	readonly env: NodeJS.ProcessEnv;
+	/** The version that `release()` releases. */
+	version = '0.1.1';
 
 	constructor(options: Options = {}) {
 		dirs.push(this.dir);
@@ -227,7 +229,7 @@ esac`
 	release(...args: string[]): { status: number | null; output: string } {
 		const result = spawnSync(
 			process.execPath,
-			[path.join(repoRoot, 'bin/release-kit.js'), '0.1.1', ...args],
+			[path.join(repoRoot, 'bin/release-kit.js'), this.version, ...args],
 			{ cwd: this.mine, env: this.env, encoding: 'utf-8' }
 		);
 		return {
@@ -318,9 +320,9 @@ esac`
 		const result = this.release(...args);
 		assert.equal(result.status, 1, result.output);
 		assert.match(result.output, message);
-		assert.equal(this.onRemote('v0.1.1'), null);
+		assert.equal(this.onRemote(`v${this.version}`), null);
 		assert.equal(this.localRefs(), local);
-		assert.equal(this.branch(), 'release/0.1.1');
+		assert.equal(this.branch(), `release/${this.version}`);
 		assert.equal(this.git(this.mine, 'status', '--porcelain'), '');
 		return remote;
 	}
@@ -818,6 +820,133 @@ describe('work merged into development in the meantime', () => {
 			/- First\.\nMerge origin\/development into release\/0\.1\.1/
 		);
 		assert.equal(project.hasState, false);
+	});
+});
+
+describe('a hotfix', () => {
+	/**
+	 * 0.1.1 is released, development has unfinished work in the same file as the
+	 * fix. Leaves `release/0.1.2` checked out, cut from a hotfix branch from main.
+	 */
+	const projectWithHotfix = () => {
+		const project = new Project();
+		project.assertSucceeds();
+		project.write('code.txt', 'unfinished\n');
+		project.write(
+			'CHANGELOG.md',
+			project
+				.read('CHANGELOG.md')
+				.replace('## [Unreleased]\n', '## [Unreleased]\n\n### Added\n\n- Unfinished.\n')
+		);
+		project.commit(project.mine, 'unfinished');
+		project.git(project.mine, 'push', '-q', 'origin', 'development');
+		project.git(project.mine, 'checkout', '-q', '-b', 'hotfix/bug', 'main');
+		project.write('code.txt', 'fixed\n');
+		project.write(
+			'CHANGELOG.md',
+			project
+				.read('CHANGELOG.md')
+				.replace('## [0.1.1]', '## [Unreleased]\n\n### Fixed\n\n- Bug.\n\n## [0.1.1]')
+		);
+		project.commit(project.mine, 'fix');
+		project.git(project.mine, 'checkout', '-q', '-b', 'release/0.1.2');
+		project.version = '0.1.2';
+		return project;
+	};
+
+	/** The fix goes into development first, the conflicts are solved there. */
+	const mergeIntoDevelopment = (project: Project) => {
+		project.git(project.mine, 'checkout', '-q', 'development');
+		spawnSync(realGit, ['merge', '--no-ff', 'release/0.1.2'], {
+			cwd: project.mine,
+			env: project.env,
+		});
+		project.write('code.txt', 'unfinished and fixed\n');
+		project.write(
+			'CHANGELOG.md',
+			`${project.git(project.mine, 'show', 'HEAD:CHANGELOG.md')}\n`
+		);
+		project.write(
+			'CHANGELOG.md',
+			project
+				.read('CHANGELOG.md')
+				.replace('- Unfinished.\n', '- Unfinished.\n\n### Fixed\n\n- Bug.\n')
+		);
+		project.commit(project.mine, 'merge the fix');
+		project.git(project.mine, 'push', '-q', 'origin', 'development');
+		project.git(project.mine, 'checkout', '-q', 'release/0.1.2');
+	};
+
+	const ADVICE =
+		/This is a hotfix, cut from main: don't merge development into release\/0\.1\.2[^]*Merge release\/0\.1\.2 into development instead/;
+
+	it('that conflicts is to be merged into development first, and then works', () => {
+		const project = projectWithHotfix();
+		project.assertStops(/conflicts with development in:\n {2}code\.txt/, '--dry-run');
+		project.assertStops(ADVICE);
+		assert.doesNotMatch(
+			project.release().output,
+			/Merge origin\/development into/
+		);
+		mergeIntoDevelopment(project);
+		assert.match(
+			project.assertSucceeds(),
+			/Not in this release: 1 commit[^]*unfinished/
+		);
+		assert.equal(project.git(project.remote, 'show', 'main:code.txt'), 'fixed');
+		assert.equal(
+			project.git(project.remote, 'show', 'development:code.txt'),
+			'unfinished and fixed'
+		);
+		assert.match(project.section('v0.1.2', '0.1.2'), /### Fixed\n\n- Bug\.$/);
+		assert.doesNotMatch(project.changelogOn('main'), /Unfinished/);
+		assert.match(
+			project.section('development', 'Unreleased'),
+			/### Added\n\n- Unfinished\.$/
+		);
+	});
+
+	it('gets the same advice when development rewords its entry', () => {
+		const project = projectWithHotfix();
+		mergeIntoDevelopment(project);
+		project.sh(
+			project.colleaguePushes(
+				'development',
+				"sed -i.bak 's/^- Bug\\.$/- The bug./' CHANGELOG.md && rm CHANGELOG.md.bak"
+			)
+		);
+		project.assertStops(/- Bug\.\nThis is a hotfix/);
+	});
+
+	it('gets the same advice when a conflict comes during the push', () => {
+		const project = projectWithHotfix();
+		mergeIntoDevelopment(project);
+		project.prePush(
+			project.colleaguePushes(
+				'development',
+				`sed -i.bak 's/"0\\.1\\.1"/"0.1.9"/' package.json && rm package.json.bak`
+			)
+		);
+		project.assertStops(
+			/conflicts with development in:\n {2}package\.json\nFirst[^]*git reset --hard HEAD~1[^]*This is a hotfix/
+		);
+		assert.doesNotMatch(
+			project.release().output,
+			/git merge origin\/development/
+		);
+	});
+
+	it('is not possible while a newer pre-release is on main', () => {
+		const project = new Project();
+		project.version = '0.2.0-beta.1';
+		project.git(project.mine, 'branch', '-m', 'release/0.2.0-beta.1');
+		project.assertSucceeds();
+		project.git(project.mine, 'checkout', '-q', '-b', 'release/0.1.1', 'main');
+		project.version = '0.1.1';
+		project.assertStops(
+			/New version \(0\.1\.1\) must be higher than current version \(0\.2\.0-beta\.1\)/,
+			'--dry-run'
+		);
 	});
 });
 

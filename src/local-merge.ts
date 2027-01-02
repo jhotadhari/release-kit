@@ -129,6 +129,41 @@ async function checkLocalTag(m: LocalMerge): Promise<void> {
 	}
 }
 
+/**
+ * Cut from `main`: the release branch came over a commit that `main` got by itself, such as a
+ * release merge. A release branch from `development` does not, and merging the
+ * hotfix into `development` does not change that (first parents only).
+ */
+async function isHotfix(m: LocalMerge): Promise<boolean> {
+	const line = async (ref: string) =>
+		(
+			await m.git.raw([
+				'rev-list',
+				'--first-parent',
+				ref,
+			])
+		).split('\n');
+	const development = new Set(
+		await line(`refs/remotes/origin/${m.development}`)
+	);
+	const main = new Set(await line(`refs/remotes/origin/${m.main}`));
+	return (await line(m.releaseBranch)).some(
+		(commit) => main.has(commit) && !development.has(commit)
+	);
+}
+
+/** For a hotfix, merging `development` into it would release unfinished work. */
+const hotfixAdvice = (m: LocalMerge): string =>
+	`This is a hotfix, cut from ${m.main}: don't merge ${m.development} into ${m.releaseBranch}, that would release unfinished work. ` +
+	`Merge ${m.releaseBranch} into ${m.development} instead, solve conflicts there, keep its entries under [Unreleased] worded as on ${m.releaseBranch}, push, and run release-kit again.`;
+
+/** What to do when the release branch and `development` don't fit together. */
+async function developmentAdvice(m: LocalMerge): Promise<string> {
+	return (await isHotfix(m))
+		? hotfixAdvice(m)
+		: `Merge origin/${m.development} into ${m.releaseBranch} and run release-kit again.`;
+}
+
 /** Both merges must work, apart from the changelog of development, which Git does not merge. */
 async function checkNoConflicts(m: LocalMerge): Promise<void> {
 	const prefix = (await m.git.raw(['rev-parse', '--show-prefix'])).trim();
@@ -144,7 +179,9 @@ async function checkNoConflicts(m: LocalMerge): Promise<void> {
 		if (files.length > 0) {
 			throw new ReleaseStop(
 				`${m.releaseBranch} conflicts with ${branch} in:\n${list(files)}\n` +
-					`Merge origin/${branch} into ${m.releaseBranch} and run release-kit again.`
+					(branch === m.development
+						? await developmentAdvice(m)
+						: `Merge origin/${branch} into ${m.releaseBranch} and run release-kit again.`)
 			);
 		}
 	}
@@ -218,9 +255,7 @@ export async function checkLocalMerge(
 		);
 	} catch (err) {
 		if (!(err instanceof ReleaseStop)) throw err;
-		throw new ReleaseStop(
-			`${err.message}\nMerge origin/${m.development} into ${m.releaseBranch} and run release-kit again.`
-		);
+		throw new ReleaseStop(`${err.message}\n${await developmentAdvice(m)}`);
 	}
 
 	if (options.changelogCheck) await checkReleasedSections(m.git, file);
@@ -276,7 +311,7 @@ async function returnToReleaseBranch(m: LocalMerge): Promise<void> {
 	}
 }
 
-async function startOver(m: LocalMerge, source: string): Promise<string> {
+async function startOver(m: LocalMerge, target: string): Promise<string> {
 	const message = releaseCommitMessage(m.version);
 	const last = (
 		await m.git.raw([
@@ -289,9 +324,16 @@ async function startOver(m: LocalMerge, source: string): Promise<string> {
 	const undo = isReleaseCommit(last, m.version)
 		? 'drop the release commit (git reset --hard HEAD~1)'
 		: `undo the commit "${message}", which is not the last one any more`;
+	if (target === m.development && (await isHotfix(m))) {
+		return (
+			`First, on ${m.releaseBranch}: ${undo} and delete ${STATE_FILE}.\n` +
+			hotfixAdvice(m) +
+			`\nIf ${m.development} has the fix already, it changed what the release changes too, such as the version: take that change back there for this release.`
+		);
+	}
 	return (
-		`To include ${source} in this release, on ${m.releaseBranch}: ${undo}, ` +
-		`delete ${STATE_FILE}, git merge ${source}, and run release-kit again.`
+		`To include origin/${target} in this release, on ${m.releaseBranch}: ${undo}, ` +
+		`delete ${STATE_FILE}, git merge origin/${target}, and run release-kit again.`
 	);
 }
 
@@ -332,7 +374,7 @@ async function mergeReleaseBranch(
 		throw new ReleaseStop(
 			`${m.releaseBranch} conflicts with ${target} in:\n` +
 				`${list(conflicts.split('\n'))}\n` +
-				(await startOver(m, `origin/${target}`))
+				(await startOver(m, target))
 		);
 	}
 
@@ -379,7 +421,7 @@ async function mergeIntoDevelopment(
 			} catch (err) {
 				if (!(err instanceof ReleaseStop)) throw err;
 				throw new ReleaseStop(
-					`${err.message}\n${await startOver(m, `origin/${m.development}`)}`
+					`${err.message}\n${await startOver(m, m.development)}`
 				);
 			}
 			// The merge may have left conflict markers, or removed the file.

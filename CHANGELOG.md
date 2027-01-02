@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- When a hotfix (a release branch cut from `main`) conflicts with `development`,
+  release-kit says to merge it into `development`. It said to merge
+  `development` into it, which would publish unfinished work.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added
