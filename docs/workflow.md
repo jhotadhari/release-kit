@@ -75,8 +75,8 @@ Nobody has to wait for a release.
 - If `development` moves during the push, release-kit merges again and retries, up to three times. After any other
   error it stops and shows it.
 - It stops when `development` changed or reworded a changelog entry of this release, or a file conflicts. The dry
-  run finds this, too. For a hotfix, see below.
-- Commits that are only on `main`, such as a hotfix, become part of the release and are listed. `development` does not
+  run finds this, too. For a hotfix, see [Hotfixes](#hotfixes).
+- Commits that are only on `main` become part of the release and are listed. `development` does not
   get them.
 
 ### Changelog entries under the wrong version
@@ -116,7 +116,11 @@ released version plus the fix, nothing else. If `development` is ready, make a n
    under `[Unreleased]`.
 
 If step 3 was left out or is incomplete and release-kit finds a conflict, it says to merge the release branch into
-`development`. Don't merge `development` into a hotfix: that would publish unfinished work.
+`development`. Don't merge `development` into a hotfix: that would publish unfinished work. Up to release-kit 0.2.0
+it advises exactly that, don't follow it for a hotfix.
+
+Git can't always tell a hotfix from a normal release, for example while `development` contains all of `main`, or when
+the release branch is cut from an earlier release branch. release-kit then says what to do in either case.
 
 While a pre-release is on `main` (such as `1.3.0-beta.1`), there is no hotfix for the older stable version:
 release-kit puts pre-releases on `main` too, and stops at a lower version. The fix goes into the next pre-release.
